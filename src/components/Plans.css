@@ -1,0 +1,53 @@
+.pair-plans {
+  --paper:#fff; --edge:#70243a18; --ink:#351527; --muted:#825e69; --accent:#ae284d; --tint:#fae3ea;
+  padding:calc(22px + var(--safe-top)) 16px calc(120px + var(--safe-bottom,0px));
+  min-height:100%; color:var(--ink); background:linear-gradient(#ffebee, #fff8f6 380px);
+}
+.pair-plans.night {
+  --paper:#311923; --edge:#ffc7d41c; --ink:#ffeff1; --muted:#d5abb6; --accent:#ff9faf; --tint:#552335;
+  background:linear-gradient(#351322,#190c13 380px);
+}
+.pair-plans :is(header,button,article,small,.plan-tabs,.plan-options) { display:flex; align-items:center; gap:7px }
+.pair-plans header { justify-content:space-between; margin-bottom:18px }
+.pair-plans :is(h1,h2,.plan-jar strong,.date-choice) { font:600 25px/1.1 'Cormorant Garamond',Georgia,serif; letter-spacing:-.4px }
+.pair-plans h1 { font-size:clamp(25px,7.8vw,34px) }
+.pair-plans button { justify-content:center; cursor:pointer; font-size:14px; font-weight:600; color:var(--muted); background:none; border:none; min-height:42px; min-width:40px; border-radius:24px }
+.pair-plans button:disabled { opacity:.55; cursor:default }
+.pair-plans .plan-primary { padding:0 15px; color:white; background:linear-gradient(120deg,#c4375a,#a71f41); box-shadow:0 5px 16px #ab305226 }
+.pair-plans .plan-jar { width:100%; color:#fff; padding:4px 12px 4px 0; border-radius:22px; background:radial-gradient(ellipse at 2% 110%,#da5a6e,transparent 58%),radial-gradient(circle at 100% -30%,#bb5064,transparent 36%),linear-gradient(120deg,#ac2548,#651634); box-shadow:0 9px 22px #59112d1a; text-align:left }
+.plan-jar span,.plan-row>div { flex:1; min-width:0 }
+.pair-plans .plan-jar strong { font-size:clamp(20px,6.1vw,26px) }
+.pair-plans small { color:var(--muted); font-size:12px; font-weight:500; margin-top:6px; gap:5px }
+.plan-jar small { color:#ffe1dc }
+.plan-tabs { margin:20px 0 12px; border-bottom:1px solid var(--edge) }
+.plan-tabs button { flex:1; border-radius:0; border-bottom:2px solid transparent; font-size:15px }
+.plan-tabs button[aria-pressed=true] { border-color:var(--accent); color:var(--accent) }
+.plan-tabs b { font-size:12px; background:var(--tint); padding:3px 7px; border-radius:14px }
+.pair-plans .plan-options { gap:5px; flex-wrap:wrap; margin-bottom:16px }
+.plan-options button { flex:auto; padding:0 7px; font-size:12px; background:var(--paper); min-height:36px; border:1px solid var(--edge) }
+.plan-options button[aria-pressed=true] { background:var(--tint); color:var(--accent); border-color:currentColor }
+.pair-plans .plan-row { padding:15px 6px; margin-bottom:10px; background:var(--paper); border:1px solid var(--edge); border-radius:18px; box-shadow:0 4px 14px #4c0b2406 }
+.plan-title,.plan-sheet { overflow-wrap:anywhere; line-height:1.4; font-weight:500 }
+.plan-check span { display:grid; place-items:center; width:24px; height:24px; border-radius:50%; border:1.5px solid var(--muted) }
+.plan-check[aria-checked=true] span { background:#b43053; color:white; border:none }
+.plan-row small svg,.plan-empty svg,.plan-empty button { color:var(--accent) }
+.plan-empty { text-align:center; padding:34px 16px }
+.plan-empty h2 { margin-top:12px }
+.plan-empty button,.plan-sheet button { margin:auto }
+.pair-plans p { color:var(--muted); line-height:1.5; margin:12px 0; font-size:14px }
+.pair-plans [role=alert] { color:var(--accent) }
+.plan-sheet { position:fixed; inset:auto 0 0; margin:0 auto; border:0; width:min(100%,480px); max-width:none; border-radius:26px 26px 0 0; background:var(--paper); color:var(--ink); max-height:90dvh; overscroll-behavior:contain }
+.plan-sheet::backdrop { background:#1f091991; backdrop-filter:blur(4px) }
+.plan-sheet>div { padding:16px 18px calc(22px + env(safe-area-inset-bottom)) }
+.plan-sheet header button { margin:0 }
+.plan-sheet textarea.form-input { resize:vertical; display:block; font-size:16px; border-radius:16px; width:100%; border:1px solid var(--edge); background:var(--tint); color:var(--ink); padding:14px; margin-bottom:16px }
+.plan-sheet textarea::placeholder { color:var(--muted) }
+.plan-sheet .plan-primary { width:100%; min-height:48px; margin:10px auto }
+.plan-sheet .date-choice { text-align:center; padding:24px 12px; background:var(--tint); border-radius:18px; margin-bottom:20px }
+@media(max-width:365px) { .pair-plans { padding-inline:10px } .plan-jar svg:first-child { width:68px } .pair-plans .plan-primary { padding-inline:10px } }
+
+.plan-progress { display:flex; align-items:center; gap:14px; color:var(--muted); font-size:12px; margin:18px 4px 0 }
+.plan-progress progress { appearance:none; flex:1; min-width:0; height:5px; background:var(--tint); accent-color:var(--accent); border:0; border-radius:4px; overflow:hidden }
+.plan-progress progress::-webkit-progress-bar { background:var(--tint) }
+.plan-progress progress::-webkit-progress-value { background:var(--accent); border-radius:4px }
+.plan-progress + .plan-tabs { margin-top:5px }

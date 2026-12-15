@@ -24,7 +24,9 @@ before(async () => {
     insert into auth.users values ('${a}'), ('${b}'), ('${c}');
     create table public.profiles(id uuid primary key, partner_id uuid);
     insert into public.profiles values ('${a}', '${b}'), ('${b}', '${a}'), ('${c}', null);
-    create table public.messages (user_id uuid, text text, is_encrypted boolean, ciphertext text,
+    create table public.plans(id uuid primary key,user_id uuid, completed boolean, completed_at timestamptz);
+    create table public.messages (id uuid primary key default gen_random_uuid(), read_at timestamptz,
+      reactions jsonb, is_pinned boolean default false, user_id uuid, text text, is_encrypted boolean, ciphertext text,
       check (text is null or ciphertext is null));
     create table public.time_capsules (id uuid primary key, user_id uuid, partner_id uuid, message text,
       is_sent boolean default false, sent_at timestamptz);
@@ -38,7 +40,7 @@ before(async () => {
     grant select on public.profiles to authenticated;
   `)
   await db.exec(await migration('20260411_subscriptions'))
-  for (const name of ['202612150001_pair_media','202612150002_premium','202612150003_capsules']) {
+  for (const name of ['202612150001_pair_media','202612150002_premium','202612150003_capsules','202612160001_pair_actions']) {
     const sql = await migration(name)
     await db.exec(sql)
     await db.exec(sql)
@@ -90,4 +92,41 @@ test('The two capsule schedulers deliver only once and skip former partners', as
   assert.equal(await deliver(b), false)
   assert.deepEqual((await db.query('select text,ciphertext,is_encrypted from messages')).rows,
     [{ text:null, ciphertext:'sealed', is_encrypted:true }])
+})
+
+test('Partners share completion and pinning, with independent reactions and incoming receipts', async () => {
+  const as = id => db.exec("set app.uid = '" + id + "'")
+  const done = enabled => scalar('select (public.love_plan_done($1,$2)).completed_at',[a,enabled])
+  const action = (name, enabled=true) => scalar('select public.love_chat_action($1,$2,$3)',[a,name,enabled])
+  const read = () => scalar('select public.love_chat_read($1)',[[a]])
+  try {
+    await db.exec(`insert into messages(id,user_id) values ('${a}','${a}');
+      insert into plans(id,user_id) values ('${a}','${a}'); set role anon;`)
+    await assert.rejects(done(true), /permission denied/)
+    await db.exec('set role authenticated')
+    await as(c)
+    await assert.rejects(done(true), /Plan unavailable/)
+    await assert.rejects(action('pin'), /Message unavailable/)
+    assert.equal(await read(), 0)
+    await as(a)
+    assert.equal(await read(), 0)
+    await action('❤️')
+    await as(b)
+    const stamp = await done(true)
+    assert.ok(stamp)
+    assert.deepEqual(await done(true),stamp)
+    assert.equal(await done(false),null)
+    assert.equal((await action('pin')).is_pinned, true)
+    assert.deepEqual((await action('❤️')).reactions, {'❤️':[a,b]})
+    assert.deepEqual((await action('❤️',false)).reactions, {'❤️':[a]})
+    assert.equal(await read(),1)
+    assert.equal(await read(),0)
+    await assert.rejects(action('text'), /Unknown action/)
+    await db.exec(`reset role; update profiles set partner_id=null where id='${a}'; set role authenticated`)
+    await assert.rejects(action('pin'), /Message unavailable/)
+    await assert.rejects(done(true), /Plan unavailable/)
+  } finally {
+    await db.exec(`reset role; update profiles set partner_id='${b}' where id='${a}';
+      delete from messages where id='${a}'; delete from plans where id='${a}'`)
+  }
 })

@@ -52,6 +52,7 @@ export function useCrypto(session, profile) {
   const [roomKey,     setRoomKey]     = useState(null)   // newest key — used to ENCRYPT
   const [roomKeys,    setRoomKeys]    = useState([])     // all candidate keys — used to DECRYPT
   const [isReady,     setIsReady]     = useState(false)
+  const [waitingForPartner, setWaitingForPartner] = useState(false)
   const [cryptoError, setCryptoError] = useState(null)
 
   const run = useRef(0)
@@ -61,6 +62,7 @@ export function useCrypto(session, profile) {
   const initKeys = useCallback(async () => {
     const id = ++run.current
     if (!uid) return
+    setWaitingForPartner(false)
     setCryptoError(null)
     setIsReady(false)
     setRoomKey(null)
@@ -99,7 +101,10 @@ export function useCrypto(session, profile) {
       if (run.current !== id) return
       setRoomKeys(keys.filter(Boolean))
       if (fingerprint(current) && keys[0]) setRoomKey(keys[0])
-      else setCryptoError('Попросите партнёра открыть чат, чтобы обменяться ключами.')
+      else {
+        setWaitingForPartner(!current)
+        setCryptoError('Попросите партнёра открыть чат, чтобы обменяться ключами.')
+      }
     } catch {
       if (run.current === id) setCryptoError('Не удалось подготовить шифрование. Проверьте соединение.')
     } finally {
@@ -114,6 +119,18 @@ export function useCrypto(session, profile) {
     window.addEventListener('online', retry)
     return () => { cancel(); window.removeEventListener('online', retry) }
   }, [initKeys])
+
+  // Profile updates are not always in the Realtime publication.
+  useEffect(() => {
+    if (!isReady || !waitingForPartner) return
+    const retry = () => { if (!document.hidden && navigator.onLine) initKeys() }
+    const timer = setInterval(retry, 6000)
+    document.addEventListener('visibilitychange', retry)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', retry)
+    }
+  }, [isReady, waitingForPartner, initKeys])
 
   // Re-derive live when the partner publishes a new public key (key rotation)
   useEffect(() => {

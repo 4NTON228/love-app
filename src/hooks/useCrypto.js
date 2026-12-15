@@ -80,6 +80,7 @@ export function useCrypto(session, profile) {
           .eq('id', uid).is('public_key', null).select('id').single()
         if (error) throw error
       } else if (!pair || fingerprint(pair.publicKeyJwk) !== fingerprint(registered)) {
+        setRoomKeys([])
         setCryptoError('Восстановите ключ чата в настройках с помощью копии с прежнего устройства.')
         return
       }

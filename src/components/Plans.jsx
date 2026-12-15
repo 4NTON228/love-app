@@ -1,3 +1,4 @@
+import { toast } from '../lib/helpers'
 import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 import { sendPushNotification } from '../lib/push'
@@ -120,6 +121,27 @@ function Confetti({ active }) {
   )
 }
 
+const DATE_IDEAS = {
+  free: [
+    'Устроить прогулку и по очереди выбирать повороты монеткой',
+    'Составить плейлист из пяти песен друг для друга',
+    'Переснять вашу первую совместную фотографию',
+    'Записать видеописьмо себе через год',
+    'Показать друг другу по три любимых места детства на карте',
+    'Встретить закат с домашним чаем в термосе',
+  ],
+  out: [
+    'Купить ингредиенты для домашней пиццы и устроить вечер итальянского кино',
+    'Выбрать друг другу по книге в букинистическом магазине',
+    'Купить один десерт на двоих и нарисовать портреты друг друга в кафе',
+    'Собрать набор для пикника из пяти продуктов любимого цвета',
+    'Купить глину для лепки и сделать друг другу маленькие талисманы',
+  ],
+}
+for (const [group, ideas] of Object.entries(DATE_IDEAS)) {
+  DATE_IDEAS[group] = ideas.map((title, index) => ({ title, id: group + index }))
+}
+
 export default function Plans({ session, profile }) {
   const uid = session?.user?.id
   const pid = profile?.partner_id
@@ -129,6 +151,9 @@ export default function Plans({ session, profile }) {
   const [saving, setSaving] = useState(false)
   const [confetti, setConfetti] = useState(false)
   const [filterCat, setFilterCat] = useState('all')
+  const [pick, setPick] = useState(null)
+  const [budget, setBudget] = useState('ours')
+  const [busyPlan, setBusyPlan] = useState(null)
 
   const [title, setTitle] = useState('')
   const [category, setCategory] = useState('dream')
@@ -148,9 +173,9 @@ export default function Plans({ session, profile }) {
 
   async function handleSubmit(e) {
     e.preventDefault()
-    if (!title) return
+    if (!title.trim() || saving) return
     setSaving(true)
-    const { error } = await supabase.from('plans').insert({ user_id: session.user.id, title, category })
+    const { error } = await supabase.from('plans').insert({ user_id: session.user.id, title: title.trim(), category })
     if (!error) {
       setTitle(''); setCategory('dream'); setShowModal(false); loadPlans()
       if (profile?.partner_id) {
@@ -162,30 +187,39 @@ export default function Plans({ session, profile }) {
         ).catch(() => {})
       }
     }
+    if (error) toast.error('Не удалось сохранить план. Попробуйте ещё раз.')
     setSaving(false)
   }
 
   async function toggleComplete(plan) {
-    const newVal = !plan.completed
-    // Обновляем локально — без перезагрузки и перемигивания
-    setPlans(prev => prev.map(p => p.id === plan.id ? { ...p, completed: newVal } : p))
-    if (newVal) {
-      setConfetti(true)
-      setTimeout(() => setConfetti(false), 2000)
+    if (busyPlan) return
+    setBusyPlan(plan.id)
+    const completed = !plan.completed
+    const completed_at = completed ? new Date().toISOString() : null
+    const { error } = await supabase.from('plans').update({ completed, completed_at }).eq('id', plan.id).select('id').single()
+    if (error) toast.error('Не удалось обновить план')
+    else {
+      setPlans(prev => prev.map(p => p.id === plan.id ? { ...p, completed, completed_at } : p))
+      if (completed) {
+        setConfetti(true)
+        setTimeout(() => setConfetti(false), 2000)
+      }
     }
-    const completed_at = newVal ? new Date().toISOString() : null
-    setPlans(prev => prev.map(p => p.id === plan.id ? { ...p, completed_at } : p))
-    const { error } = await supabase.from('plans').update({ completed: newVal, completed_at }).eq('id', plan.id)
-    if (error) {
-      // Откатываем если не удалось
-      setPlans(prev => prev.map(p => p.id === plan.id ? { ...p, completed: !newVal } : p))
-    }
+    setBusyPlan(null)
   }
 
   async function deletePlan(id) {
     if (!confirm('Удалить этот план?')) return
-    await supabase.from('plans').delete().eq('id', id)
+    const { error } = await supabase.from('plans').delete().eq('id', id).select('id').single()
+    if (error) return toast.error('Не удалось удалить план')
     loadPlans()
+  }
+
+  const options = budget === 'ours' ? plans.filter(p => !p.completed) : DATE_IDEAS[budget]
+  const chosen = options.find(p => p.id === pick)
+  function draw() {
+    const pool = options.length > 1 ? options.filter(p => p.id !== pick) : options
+    if (pool.length) setPick(pool[Math.floor(Math.random() * pool.length)].id)
   }
 
   const visiblePlans = filterCat === 'all' ? plans : plans.filter(p => p.category === filterCat)
@@ -196,6 +230,14 @@ export default function Plans({ session, profile }) {
   return (
     <>
       <style>{`
+        .date-jar { margin: 0 16px 22px; background:radial-gradient(ellipse at 100% 0%,#85374a,#381323 70%); padding:18px 16px; border-radius:24px; color:#fff; }
+        .date-jar-heading { font-family: var(--font-display, Georgia),serif; font-size:25px; margin-bottom:13px; }
+        .date-options { display:flex; flex-wrap:wrap; gap:6px; }
+        .date-options button { background:#ffffff10; color:#fff; border:1px solid #ffffff3b; border-radius:50px; font-size:13px; padding:10px 13px; }
+        .date-options button[aria-pressed] { padding:9px; font-size:12px; }
+        .date-options button[aria-pressed=true], .date-options .date-add { background:#ffdfdf; color:#6b1636; }
+        .date-options button:disabled { opacity:.5; }
+        .date-choice { margin:16px 0; font-size:15px; line-height:1.4; overflow-wrap:anywhere; }
         .plans-wrap { padding: 0 0 120px; }
         .plans-header {
           background: linear-gradient(175deg, #0D0305 0%, #220810 38%, #46101F 68%, #2E0C18 100%);
@@ -420,6 +462,25 @@ export default function Plans({ session, profile }) {
             <IcoPlus /> Добавить план
           </button>
         </div>
+
+        <section className="date-jar">
+          <div className="date-jar-heading">Банка желаний</div>
+          <div className="date-options">
+            {[['ours','Наши планы'], ['free','Без затрат'], ['out','До 1 500 ₽']].map(([value,label]) =>
+              <button key={value} aria-pressed={budget === value} onClick={() => { setBudget(value); setPick(null) }}>{label}</button>)}
+          </div>
+          <div className="date-choice" role="status">
+            {chosen?.title || (options.length ? 'Предоставьте выбор случаю' : 'Добавьте желание или выберите бюджет свидания')}
+          </div>
+          <div className="date-options">
+            <button disabled={!options.length || (options.length === 1 && !!chosen)} onClick={draw}>
+              {chosen ? 'Ещё вариант' : 'Выбрать наугад'}
+            </button>
+            {chosen && (budget === 'ours'
+              ? <button className="date-add" disabled={!!busyPlan} onClick={() => toggleComplete(chosen)}>Исполнили ✓</button>
+              : <button className="date-add" onClick={() => { setTitle(chosen.title); setCategory('date'); setShowModal(true) }}>В планы</button>)}
+          </div>
+        </section>
 
         {/* Category filter */}
         <div className="plans-filter">

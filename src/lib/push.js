@@ -100,7 +100,9 @@ export async function sendPushNotification(title, body, recipientId) {
     if (!response.ok) {
       const text = await response.text()
       console.warn('Push notification error:', text)
+      return false
     }
+    return (await response.json()).sent > 0
   } catch (err) {
     console.warn('Push notification exception:', err.message)
   }

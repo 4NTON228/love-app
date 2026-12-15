@@ -42,16 +42,16 @@ export function useSubscription() {
 
   useEffect(() => {
     check()
-    if (new URLSearchParams(location.search).get('payment') !== 'success') return
+    if (!pending) return
     const url = new URL(location.href)
     url.searchParams.delete('payment')
+    history.replaceState(history.state, '', url.href)
     const timers = [2000, 6000, 15000].map(delay => setTimeout(check, delay))
     timers.push(setTimeout(() => {
-      history.replaceState(history.state, '', url.href)
       setPending(false)
     }, 30000))
     return () => timers.forEach(clearTimeout)
-  }, [check])
+  }, [check, pending])
 
   return { isPremium, loading, subscription, unavailable, pending, refresh: check }
 }

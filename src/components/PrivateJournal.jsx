@@ -153,16 +153,14 @@ export default function PrivateJournal({ session, profile: _profile, darkMode, o
       })
       const reflection = data?.choices?.[0]?.message?.content
       if (error || !reflection) throw new Error('reflection')
-      {
-        const { error: saveError } = await supabase
-          .from('private_journal')
-          .update({ ai_reflection: reflection })
-          .eq('id', entryId).select('id').single()
-        if (saveError) throw saveError
-        setEntries(prev =>
-          prev.map(e => e.id === entryId ? { ...e, ai_reflection: reflection } : e),
-        )
-      }
+      const { error: saveError } = await supabase
+        .from('private_journal')
+        .update({ ai_reflection: reflection })
+        .eq('id', entryId).select('id').single()
+      if (saveError) throw saveError
+      setEntries(prev =>
+        prev.map(e => e.id === entryId ? { ...e, ai_reflection: reflection } : e),
+      )
     } catch {
       setNotice('Не удалось получить или сохранить ответ ИИ. Сама запись сохранена.')
     } finally { setAiLoading(null) }

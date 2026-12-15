@@ -767,3 +767,15 @@
   .quick-action.wide { grid-column: span 1; }
   .hero-title      { font-size: 32px; }
 }
+
+.pair-gestures { display:grid; grid-template-columns: 1.15fr 1fr; gap:9px; width:100%; }
+.pair-gestures .thinking-btn { padding: 13px 6px; font-size: 14px; gap:6px; }
+.pair-gestures .hug-btn { background:rgba(255,255,255,.13); border:1px solid rgba(255,255,255,.35); box-shadow:none; }
+.gesture-hint { grid-column:1/-1; font-size:11px; line-height:1.45; color:rgba(255,255,255,.85); text-align:center; }
+.pair-pulse { position:fixed; z-index:4001; inset:0; pointer-events:none; display:grid; place-items:center;
+  background:radial-gradient(circle, rgba(95,0,40,.55), transparent 68%); }
+.pair-pulse span { color:#ffb5c8; font-size:108px; text-shadow:0 0 40px #ff274a; animation:pair-beat 1.05s ease infinite; }
+@keyframes pair-beat { 0%,35%,100% { transform:scale(.85) } 15%,50% { transform:scale(1.13) } }
+@media (prefers-reduced-motion:reduce) {
+  .pair-pulse span,.thinking-btn-heart,.hw-heart { animation:none !important; }
+}

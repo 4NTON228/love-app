@@ -22,7 +22,8 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
 
-  const urlToOpen = event.notification.data?.url || '/?tab=chat'
+  const target = new URL(event.notification.data?.url || '/?tab=chat', self.location.origin)
+  const urlToOpen = target.origin === self.location.origin ? target.href : '/?tab=chat'
 
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
@@ -39,6 +40,32 @@ self.addEventListener('notificationclick', (event) => {
   )
 })
 
-self.addEventListener('fetch', (event) => {
-  event.respondWith(fetch(event.request))
+// Offline page is bundled with the worker. Never cache API responses or private media.
+self.addEventListener('fetch', event => {
+  const request = event.request
+  if (request.mode !== 'navigate' || request.method !== 'GET' ||
+      new URL(request.url).origin !== self.location.origin) return
+  event.respondWith(fetch(request).catch(() => new Response(`<!doctype html>
+    <html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Love App · Без сети</title>
+    <style>
+      body{margin:0;min-height:100dvh;display:grid;place-items:center;background:radial-gradient(ellipse at top,#823351,#180910);color:#fff;font:16px/1.5 system-ui}
+      main{max-width:23em;text-align:center;padding:24px}h1{font:36px Georgia}p{color:#fce0e7}
+      article{background:#ffffff12;border:1px solid #ffffff36;border-radius:26px;padding:20px;margin-block:30px}
+      button{border:0;border-radius:40px;padding:14px 22px;background:#ffe4eb;color:#741636;font:inherit}
+      article button{background:transparent;color:#ffe4eb;text-decoration:underline}
+    </style>
+    <main>
+      <h1>Love App</h1><p>Нет сети. Переписка откроется после подключения.</p>
+      <article><b>Вопрос для двоих</b><p id="question" aria-live="polite">Какой наш день тебе хочется прожить ещё раз?</p>
+      <button id="next">Ещё вопрос</button></article>
+      <button id="retry">Подключиться</button>
+    </main>
+    <script>
+      const ideas = ['Какая песня напоминает тебе о нас?', 'Куда поедем, если завтра свободный день?', 'Что мне сделать, чтобы тебе сегодня стало легче?', 'Какой наш день тебе хочется прожить ещё раз?']
+      let i = 0
+      document.getElementById('next').onclick = () => { document.getElementById('question').textContent = ideas[i++ % ideas.length] }
+      document.getElementById('retry').onclick = () => location.reload()
+      addEventListener('online', () => location.reload())
+    </script></html>`, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } })))
 })

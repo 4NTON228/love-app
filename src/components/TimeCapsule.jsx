@@ -96,7 +96,9 @@ export default function TimeCapsule({ session, profile, darkMode }) {
 
   async function saveCapsule() {
     if (!message.trim() || !userId || !partnerId) return
-    if (triggerType === 'date' && !triggerDate) return
+    if (triggerType === 'date' && (!triggerDate || Date.parse(triggerDate) <= Date.now())) {
+      return setSaveError('Выберите время в будущем.')
+    }
     if (triggerType === 'days' && (!triggerDays || +triggerDays < 1)) return
     if (!roomKey || saving) return
     setSaving(true)
@@ -531,7 +533,7 @@ export default function TimeCapsule({ session, profile, darkMode }) {
               <div className="tc-form-section-label">Дата отправки</div>
               <input type="datetime-local" className="tc-input"
                 value={triggerDate} onChange={e => setTriggerDate(e.target.value)}
-                min={new Date().toISOString().slice(0, 16)} />
+                min={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)} />
             </div>
           )}
           {triggerType === 'days' && (

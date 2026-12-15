@@ -1,60 +1,10 @@
-import { toast } from '../lib/helpers'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
+import { Plus, Check, X, Pencil, Trash2, Shuffle, ChevronRight, Heart, Plane, Sparkles, Bookmark } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { sendPushNotification } from '../lib/push'
+import './Plans.css'
 
-/* ── SVG icons ── */
-function IcoTrash() {
-  return (
-    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <polyline points="3 6 5 6 21 6"/>
-      <path d="M19 6l-1 14H6L5 6"/>
-      <path d="M10 11v6M14 11v6"/>
-      <path d="M9 6V4h6v2"/>
-    </svg>
-  )
-}
-function IcoCheck() {
-  return (
-    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-      <polyline points="20 6 9 17 4 12"/>
-    </svg>
-  )
-}
-function IcoList() {
-  return (
-    <svg viewBox="0 0 60 60" width="48" height="48" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="6" y="8" width="48" height="44" rx="6"/>
-      <line x1="18" y1="22" x2="46" y2="22"/>
-      <line x1="18" y1="32" x2="46" y2="32"/>
-      <line x1="18" y1="42" x2="36" y2="42"/>
-      <circle cx="12" cy="22" r="2" fill="rgba(255,255,255,0.3)" stroke="none"/>
-      <circle cx="12" cy="32" r="2" fill="rgba(255,255,255,0.3)" stroke="none"/>
-      <circle cx="12" cy="42" r="2" fill="rgba(255,255,255,0.3)" stroke="none"/>
-    </svg>
-  )
-}
-function IcoPlus() {
-  return (
-    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-      <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
-    </svg>
-  )
-}
-function LoadingHeart() {
-  return (
-    <svg viewBox="0 0 60 56" width="48" height="44" fill="none">
-      <path d="M30 52C30 52 3 35 3 16C3 8 9.5 2 18 2C22.5 2 26.5 4.5 30 9C33.5 4.5 37.5 2 42 2C50.5 2 57 8 57 16C57 35 30 52 30 52Z"
-        fill="rgba(200,51,74,0.4)"/>
-      <style>{`@keyframes hbLoad{0%,100%{transform:scale(1)}50%{transform:scale(1.15)}}.hbL{animation:hbLoad 1.2s ease-in-out infinite;transform-origin:center}`}</style>
-      <g className="hbL">
-        <path d="M30 52C30 52 3 35 3 16C3 8 9.5 2 18 2C22.5 2 26.5 4.5 30 9C33.5 4.5 37.5 2 42 2C50.5 2 57 8 57 16C57 35 30 52 30 52Z"
-          fill="none" stroke="rgba(200,51,74,0.6)" strokeWidth="2"/>
-      </g>
-    </svg>
-  )
-}
-
+const icons = { dream: Sparkles, travel: Plane, date: Heart, other: Bookmark }
 const CATEGORIES = [
   { value: 'dream',  label: 'Мечта',        color: '#8B1A2C', bg: 'rgba(139,26,44,0.12)' },
   { value: 'travel', label: 'Путешествие',   color: '#4a8fe7', bg: 'rgba(74,143,231,0.12)' },
@@ -142,444 +92,235 @@ for (const [group, ideas] of Object.entries(DATE_IDEAS)) {
   DATE_IDEAS[group] = ideas.map((title, index) => ({ title, id: group + index }))
 }
 
-export default function Plans({ session, profile }) {
-  const uid = session?.user?.id
+function Sheet({ heading, close, busy, children }) {
+  const ref = useRef(null)
+  useEffect(() => {
+    const dialog = ref.current
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return <dialog className="plan-sheet" aria-labelledby="plan-heading" ref={ref}
+    onCancel={e => { e.preventDefault(); if (!busy) close() }}
+    onClick={e => { if (!busy && e.target === ref.current) close() }}>
+    <div>
+      <header><h2 id="plan-heading">{heading}</h2><button aria-label="Закрыть" disabled={busy} onClick={close}><X/></button></header>
+      {children}
+    </div>
+  </dialog>
+}
+
+export default function Plans({ session, profile, darkMode }) {
+  const uid = session.user.id
   const pid = profile?.partner_id
   const [plans, setPlans] = useState([])
-  const [showModal, setShowModal] = useState(false)
   const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
+  const [loadError, setLoadError] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(null)
+  const [sheet, setSheet] = useState(null)
+  const [draft, setDraft] = useState({})
+  const [done, setDone] = useState(false)
+  const [filter, setFilter] = useState('all')
   const [confetti, setConfetti] = useState(false)
-  const [filterCat, setFilterCat] = useState('all')
+  const createId = useRef(null)
   const [pick, setPick] = useState(null)
   const [budget, setBudget] = useState('ours')
-  const [busyPlan, setBusyPlan] = useState(null)
+  const generation = useRef(0)
+  const channel = useRef(null)
+  const party = useRef(null)
 
-  const [title, setTitle] = useState('')
-  const [category, setCategory] = useState('dream')
-
-  const loadPlans = useCallback(async () => {
-    const ids = [uid, pid].filter(Boolean)
-    const q = supabase.from('plans').select('*')
-      .order('created_at', { ascending: false })
-    const { data } = ids.length === 1
-      ? await q.eq('user_id', ids[0])
-      : await q.in('user_id', ids)
-    setPlans(data || [])
+  const load = useCallback(async () => {
+    if (document.hidden) return
+    const request = ++generation.current
+    const { data, error } = await supabase.from('plans').select('*')
+      .in('user_id', [uid, pid].filter(Boolean)).order('created_at', { ascending: false })
+    if (request !== generation.current) return
     setLoading(false)
+    setLoadError(!!error)
+    if (!error) setPlans(data)
   }, [uid, pid])
 
-  useEffect(() => { loadPlans() }, [loadPlans])
-
-  async function handleSubmit(e) {
-    e.preventDefault()
-    if (!title.trim() || saving) return
-    setSaving(true)
-    const { error } = await supabase.from('plans').insert({ user_id: session.user.id, title: title.trim(), category })
-    if (!error) {
-      setTitle(''); setCategory('dream'); setShowModal(false); loadPlans()
-      if (profile?.partner_id) {
-        sendPushNotification(
-          `🗺️ ${profile?.name || 'Партнёр'} · Новый план`,
-          `${title}`,
-          profile.partner_id,
-          session.user.id
-        ).catch(() => {})
-      }
+  useEffect(() => {
+    const cancelRequests = () => { generation.current++ }
+    load()
+    const ch = supabase.channel('plans:' + [uid, pid].sort().join(':'))
+      .on('broadcast', { event: 'changed' }, load).subscribe()
+    channel.current = ch
+    const timer = setInterval(load, 15000)
+    window.addEventListener('focus', load)
+    window.addEventListener('online', load)
+    document.addEventListener('visibilitychange', load)
+    return () => {
+      cancelRequests()
+      clearInterval(timer)
+      clearTimeout(party.current)
+      window.removeEventListener('focus', load)
+      window.removeEventListener('online', load)
+      document.removeEventListener('visibilitychange', load)
+      supabase.removeChannel(ch)
     }
-    if (error) toast.error('Не удалось сохранить план. Попробуйте ещё раз.')
-    setSaving(false)
+  }, [load, uid, pid])
+
+  function open(mode, plan) {
+    setError('')
+    if (mode === 'create') createId.current = crypto.randomUUID()
+    setDraft(plan || { title: '', category: filter === 'all' ? 'dream' : filter })
+    setSheet(mode)
   }
 
-  async function toggleComplete(plan) {
-    if (busyPlan) return
-    setBusyPlan(plan.id)
-    const completed = !plan.completed
-    const completed_at = completed ? new Date().toISOString() : null
-    const { error } = await supabase.from('plans').update({ completed, completed_at }).eq('id', plan.id).select('id').single()
-    if (error) toast.error('Не удалось обновить план')
-    else {
-      setPlans(prev => prev.map(p => p.id === plan.id ? { ...p, completed, completed_at } : p))
-      if (completed) {
+  async function change(mode, plan) {
+    if (busy) return
+    setBusy(plan.id || 'create')
+    setError('')
+    try {
+      const fields = { title: plan.title.trim(), category: plan.category }
+      const table = supabase.from('plans')
+      const result = mode === 'toggle'
+        ? await supabase.rpc('love_plan_done', { p_id: plan.id, p_done: !plan.completed })
+        : await (mode === 'create'
+          ? table.insert({ ...fields, id:createId.current, user_id: uid })
+          : (mode === 'remove' ? table.delete() : table.update(fields))
+              .eq('id', plan.id).eq('user_id', uid)).select().single()
+      if (mode === 'create' && result.error?.code === '23505') {
+        // Lost acknowledgment after a successful insert. Keep any revised draft.
+        const { data: saved } = await supabase.from('plans').select('*').eq('id', createId.current).eq('user_id',uid).single()
+        if (saved) {
+          load()
+          if (saved.title === fields.title && saved.category === fields.category) {
+            setFilter('all')
+            setDone(!!saved.completed)
+            setSheet(null)
+          } else {
+            open('edit', {...saved,...fields})
+            setError('План уже добавлен. Сохраните изменения в нём.')
+          }
+          return
+        }
+      }
+      const row = Array.isArray(result.data) ? result.data[0] : result.data
+      if (result.error || !row?.id) throw new Error()
+      generation.current++
+      setPlans(prev => mode === 'remove' ? prev.filter(p => p.id !== row.id)
+        : prev.some(p => p.id === row.id) ? prev.map(p => p.id === row.id ? row : p) : [row, ...prev])
+      setSheet(null)
+      if (mode === 'create' || mode === 'edit') {
+        setDone(!!row.completed)
+        setFilter('all')
+        document.querySelector('.app-content')?.scrollTo(0, 0)
+      }
+      if (mode === 'toggle' && row.completed && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        clearTimeout(party.current)
         setConfetti(true)
-        setTimeout(() => setConfetti(false), 2000)
+        party.current = setTimeout(() => setConfetti(false), 1800)
       }
-    }
-    setBusyPlan(null)
+      if (mode === 'create' && pid) {
+        sendPushNotification(profile?.name || 'Партнёр', 'Новый совместный план', pid, uid).catch(() => {})
+      }
+      channel.current?.send({ type: 'broadcast', event: 'changed', payload: {} })
+      load()
+    } catch {
+      setError('Изменения не подтверждены. Проверьте соединение и повторите.')
+      load()
+    } finally { setBusy(null) }
   }
 
-  async function deletePlan(id) {
-    if (!confirm('Удалить этот план?')) return
-    const { error } = await supabase.from('plans').delete().eq('id', id).select('id').single()
-    if (error) return toast.error('Не удалось удалить план')
-    loadPlans()
-  }
-
-  const options = budget === 'ours' ? plans.filter(p => !p.completed) : DATE_IDEAS[budget]
+  const pending = plans.filter(p => !p.completed)
+  const count = plans.length - pending.length
+  const options = budget === 'ours' ? pending : DATE_IDEAS[budget]
   const chosen = options.find(p => p.id === pick)
   function draw() {
     const pool = options.length > 1 ? options.filter(p => p.id !== pick) : options
     if (pool.length) setPick(pool[Math.floor(Math.random() * pool.length)].id)
   }
-
-  const visiblePlans = filterCat === 'all' ? plans : plans.filter(p => p.category === filterCat)
-  const completedCount = plans.filter(p => p.completed).length
-  const totalCount = plans.length
-  const progress = totalCount > 0 ? (completedCount / totalCount * 100) : 0
-
-  return (
-    <>
-      <style>{`
-        .date-jar { margin: 0 16px 22px; background:radial-gradient(ellipse at 100% 0%,#85374a,#381323 70%); padding:18px 16px; border-radius:24px; color:#fff; }
-        .date-jar-heading { font-family: var(--font-display, Georgia),serif; font-size:25px; margin-bottom:13px; }
-        .date-options { display:flex; flex-wrap:wrap; gap:6px; }
-        .date-options button { background:#ffffff10; color:#fff; border:1px solid #ffffff3b; border-radius:50px; font-size:13px; padding:10px 13px; }
-        .date-options button[aria-pressed] { padding:9px; font-size:12px; }
-        .date-options button[aria-pressed=true], .date-options .date-add { background:#ffdfdf; color:#6b1636; }
-        .date-options button:disabled { opacity:.5; }
-        .date-choice { margin:16px 0; font-size:15px; line-height:1.4; overflow-wrap:anywhere; }
-        .plans-wrap { padding: 0 0 120px; }
-        .plans-header {
-          background: linear-gradient(175deg, #0D0305 0%, #220810 38%, #46101F 68%, #2E0C18 100%);
-          padding: 60px 20px 28px;
-          border-radius: 0 0 36px 36px;
-          margin-bottom: 20px;
-          box-shadow: 0 16px 60px rgba(14,3,8,0.75), 0 4px 20px rgba(0,0,0,0.5);
-          overflow: hidden;
-          position: relative;
-        }
-        .plans-header::after {
-          content: '';
-          position: absolute; inset: 0; border-radius: inherit;
-          background: radial-gradient(ellipse at 50% 0%, rgba(200,51,74,0.38) 0%, transparent 65%);
-          pointer-events: none;
-        }
-        .plans-header-title {
-          font-family: var(--font-display);
-          font-size: 26px;
-          color: white;
-          text-shadow: 0 1px 3px rgba(0,0,0,0.3);
-          margin-bottom: 12px;
-        }
-        .plans-progress-bg {
-          width: 100%;
-          height: 10px;
-          background: rgba(255,255,255,0.2);
-          border-radius: 99px;
-          overflow: hidden;
-          margin-bottom: 6px;
-        }
-        .plans-progress-fill {
-          height: 100%;
-          border-radius: 99px;
-          background: linear-gradient(90deg, var(--blush-2, #F2D0D6), var(--blush, #FBF0F2));
-          transition: width 0.8s cubic-bezier(0.34,1.56,0.64,1);
-          position: relative; overflow: hidden;
-        }
-        .plans-progress-fill::after {
-          content: '';
-          position: absolute; inset: 0;
-          background: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.55) 50%, transparent 100%);
-          animation: shimmer 2s ease-in-out infinite;
-        }
-        .plans-progress-label {
-          font-family: var(--font-body);
-          font-size: 13px;
-          color: rgba(255,255,255,0.75);
-          margin-bottom: 14px;
-        }
-        .plans-add-btn {
-          background: rgba(255,255,255,0.2);
-          backdrop-filter: blur(8px);
-          border: 1.5px solid rgba(255,255,255,0.3);
-          border-radius: 14px;
-          color: white;
-          font-family: var(--font-body);
-          font-weight: 700;
-          font-size: 14px;
-          padding: 12px 24px;
-          cursor: pointer;
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-        }
-
-        .plans-filter {
-          display: flex;
-          gap: 8px;
-          padding: 0 16px;
-          margin-bottom: 14px;
-          overflow-x: auto;
-          -webkit-overflow-scrolling: touch;
-          scrollbar-width: none;
-        }
-        .plans-filter::-webkit-scrollbar { display: none; }
-        .plans-filter-btn {
-          flex-shrink: 0;
-          background: var(--bg-card);
-          border: 1.5px solid transparent;
-          border-radius: 20px;
-          padding: 6px 14px;
-          font-family: var(--font-body);
-          font-size: 12px;
-          font-weight: 600;
-          color: var(--text-muted);
-          cursor: pointer;
-          box-shadow: var(--shadow);
-          transition: all 0.2s;
-          white-space: nowrap;
-        }
-        .plans-filter-btn.active {
-          border-color: var(--rose, #C8334A);
-          color: var(--rose, #C8334A);
-          background: rgba(200,51,74,0.06);
-        }
-        .app.dark .plans-filter-btn { background: var(--surface-2, #1E0A10); }
-        .app.dark .plans-filter-btn.active { background: rgba(200,51,74,0.12); }
-
-        .plan-list { padding: 0 14px; }
-        .plan-item-new {
-          background: var(--bg-card, #ffffff);
-          border: 1px solid rgba(200,51,74,0.08);
-          border-radius: 22px;
-          margin-bottom: 10px;
-          display: flex;
-          align-items: center;
-          gap: 14px;
-          padding: 14px 14px 14px 12px;
-          box-shadow: 0 2px 14px rgba(0,0,0,0.06);
-          animation: planIn 0.4s ease both;
-          transition: opacity 0.3s;
-        }
-        .app.dark .plan-item-new {
-          background: #2C1018;
-          border-color: rgba(200,51,74,0.18);
-          box-shadow: 0 4px 24px rgba(0,0,0,0.5);
-        }
-        @keyframes planIn {
-          from { opacity:0; transform: translateX(-16px); }
-          to   { opacity:1; transform: translateX(0); }
-        }
-        .plan-item-new.done { opacity: 0.6; }
-
-        .plan-cb {
-          flex-shrink: 0;
-          width: 28px; height: 28px;
-          border-radius: 50%;
-          border: 2.5px solid var(--rose, #C8334A);
-          background: transparent;
-          cursor: pointer;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          transition: background 0.2s, transform 0.2s;
-          color: transparent;
-        }
-        .plan-cb.checked {
-          background: linear-gradient(135deg, #C8334A, #8B1A2C);
-          border-color: transparent;
-          color: white;
-          transform: scale(1.1);
-          animation: checkPop 0.3s cubic-bezier(0.34,1.56,0.64,1);
-        }
-        @keyframes checkPop {
-          0%   { transform: scale(0.8); }
-          60%  { transform: scale(1.25); }
-          100% { transform: scale(1.1); }
-        }
-
-        .plan-main { flex: 1; min-width: 0; }
-        .plan-title-new {
-          font-family: var(--font-body);
-          font-size: 15px;
-          font-weight: 600;
-          color: var(--text);
-          transition: all 0.3s;
-          margin-bottom: 3px;
-        }
-        .plan-title-new.striked {
-          text-decoration: line-through;
-          color: var(--text-muted);
-        }
-        .plan-cat-badge {
-          display: inline-block;
-          border-radius: 8px;
-          padding: 2px 8px;
-          font-size: 11px;
-          font-weight: 600;
-          font-family: var(--font-body);
-        }
-        .plan-del-btn {
-          background: none;
-          border: none;
-          color: var(--text-muted);
-          cursor: pointer;
-          padding: 4px;
-          border-radius: 8px;
-          flex-shrink: 0;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-        }
-        .plan-del-btn:active { background: rgba(200,51,74,0.1); color: var(--rose, #C8334A); }
-
-        .app.dark .plan-item-new { background: var(--surface-2, #1E0A10); }
-        .app.dark .plan-title-new { color: var(--ink, #F5E8EA); }
-
-        .plans-empty {
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          padding: 60px 20px;
-          gap: 12px;
-        }
-        .plans-empty-text {
-          font-family: var(--font-body);
-          font-size: 15px;
-          color: var(--text-muted);
-          text-align: center;
-          line-height: 1.6;
-        }
-      `}</style>
-
-      <Confetti active={confetti} />
-
-      <div className="plans-wrap">
-        <div className="plans-header">
-          <div className="plans-header-title">Наши планы</div>
-          {totalCount > 0 && (
-            <>
-              <div className="plans-progress-bg">
-                <div className="plans-progress-fill" style={{ width: `${progress}%` }} />
-              </div>
-              <div className="plans-progress-label">
-                {completedCount} из {totalCount} выполнено
-                {completedCount === totalCount && totalCount > 0 ? ' — готово!' : ''}
-              </div>
-            </>
-          )}
-          <button className="plans-add-btn" onClick={() => setShowModal(true)}>
-            <IcoPlus /> Добавить план
-          </button>
+  const visible = plans.filter(p => !!p.completed === done && (filter === 'all' || p.category === filter))
+  const alert = error && <p role="alert">{error}</p>
+  return <section className={'pair-plans' + (darkMode ? ' night' : '')}>
+    <Confetti active={confetti}/>
+    <header>
+      <h1>Наши планы</h1>
+      <button className="plan-primary" onClick={() => open('create')} disabled={!!busy}><Plus size={17}/> Добавить</button>
+    </header>
+    <button className="plan-jar" onClick={() => { setPick(null); setBudget(pending.length ? 'ours' : 'free'); open('ideas') }}>
+      <svg width="86" height="90" viewBox="0 0 86 90" aria-hidden="true">
+        <g transform="rotate(-12 44 45)" stroke="#ffdfcd" strokeWidth="1.6" strokeLinejoin="round">
+          <rect x="23" y="21" width="40" height="8" rx="3" fill="#d97877"/>
+          <path d="M27 29 Q27 35 21 38 Q17 40 17 48 V72 Q17 80 25 80 H61 Q69 80 69 72 V48 Q69 40 65 38 Q59 35 59 29Z" fill="#fff" fillOpacity=".15"/>
+          <path d="M24 67L32 44 47 50 38 73Z" fill="#ef8499"/>
+          <path d="M38 61L56 45 64 59 45 74Z" fill="#ffceb2"/>
+          <path d="M43 69C12 50 39 42 43 54C50 40 72 54 43 69" fill="#c13058"/>
+          <path d="M23 45V54M26 33H60" strokeLinecap="round"/>
+        </g>
+        <path fill="#ffe2b1" d="M9 29l2 5 5 2-5 2-2 5-2-5-5-2 5-2zm62-21 2 7 7 2-7 2-2 7-2-7-7-2 7-2z"/>
+        <path fill="#ffadbe" d="M32 17C15 9 25 1 31 8C35 -2 48 6 32 17"/>
+      </svg>
+      <span><strong>Банка желаний</strong><small>Выбрать идею для двоих</small></span><ChevronRight size={20}/>
+    </button>
+    {plans.length > 0 && <div className="plan-progress">
+      <span>Вместе сделали {count} из {plans.length}</span>
+      <progress aria-label="Прогресс" max={plans.length} value={count}/>
+    </div>}
+    <div className="plan-tabs">
+      <button aria-pressed={!done} onClick={() => setDone(false)}>Хотим <b>{pending.length}</b></button>
+      <button aria-pressed={done} onClick={() => setDone(true)}>Сделали <b>{count}</b></button>
+    </div>
+    <div className="plan-options">
+      {[{ value:'all', label:'Все' }, ...CATEGORIES].map(c =>
+        <button key={c.value} aria-pressed={filter === c.value} onClick={() => setFilter(c.value)}>{c.label}</button>)}
+    </div>
+    {loadError && <p role="alert">Не удалось обновить планы. <button onClick={load}>Повторить</button></p>}
+    {!sheet && alert}
+    {loading ? <p>Загружаем планы…</p> : visible.map(plan => {
+      const cat = getCat(plan.category)
+      const Icon = icons[cat.value]
+      return <article className="plan-row" key={plan.id}>
+        <button className="plan-check" role="checkbox" aria-checked={!!plan.completed} aria-label={plan.title}
+          disabled={!!busy} onClick={() => change('toggle', plan)}>
+          <span>{busy === plan.id ? '…' : plan.completed && <Check size={16}/>}</span>
+        </button>
+        <div>
+          <div className="plan-title">{plan.title}</div>
+          <small><Icon size={14}/>{cat.label}
+            {plan.completed_at && ' · ' + new Date(plan.completed_at).toLocaleDateString('ru', {day:'numeric', month:'short'})}
+          </small>
         </div>
-
-        <section className="date-jar">
-          <div className="date-jar-heading">Банка желаний</div>
-          <div className="date-options">
-            {[['ours','Наши планы'], ['free','Без затрат'], ['out','До 1 500 ₽']].map(([value,label]) =>
-              <button key={value} aria-pressed={budget === value} onClick={() => { setBudget(value); setPick(null) }}>{label}</button>)}
-          </div>
-          <div className="date-choice" role="status">
-            {chosen?.title || (options.length ? 'Предоставьте выбор случаю' : 'Добавьте желание или выберите бюджет свидания')}
-          </div>
-          <div className="date-options">
-            <button disabled={!options.length || (options.length === 1 && !!chosen)} onClick={draw}>
-              {chosen ? 'Ещё вариант' : 'Выбрать наугад'}
-            </button>
-            {chosen && (budget === 'ours'
-              ? <button className="date-add" disabled={!!busyPlan} onClick={() => toggleComplete(chosen)}>Исполнили ✓</button>
-              : <button className="date-add" onClick={() => { setTitle(chosen.title); setCategory('date'); setShowModal(true) }}>В планы</button>)}
-          </div>
-        </section>
-
-        {/* Category filter */}
-        <div className="plans-filter">
-          <button className={`plans-filter-btn${filterCat === 'all' ? ' active' : ''}`} onClick={() => setFilterCat('all')}>
-            Все ({plans.length})
-          </button>
-          {CATEGORIES.map(c => {
-            const count = plans.filter(p => p.category === c.value).length
-            if (!count) return null
-            return (
-              <button
-                key={c.value}
-                className={`plans-filter-btn${filterCat === c.value ? ' active' : ''}`}
-                onClick={() => setFilterCat(c.value)}
-              >
-                {c.label} ({count})
-              </button>
-            )
-          })}
+        {plan.user_id === uid && <button aria-label="Изменить план" disabled={!!busy} onClick={() => open('edit', plan)}><Pencil size={16}/></button>}
+      </article>
+    })}
+    {!loading && !loadError && !visible.length && <div className="plan-empty">
+      <Heart size={30}/>
+      <h2>{filter !== 'all' ? 'Здесь пока пусто' : done ? 'Здесь будут ваши воспоминания' : plans.length ? 'Вы всё успели!' : 'О чём вы мечтаете?'}</h2>
+      <p>{done ? 'Отметьте галочкой то, что уже сделали вместе.' : 'Запланируйте свидание или маленькое приключение.'}</p>
+      <button onClick={() => filter !== 'all' ? setFilter('all') : done ? setDone(false) : open('create')}>
+        {filter !== 'all' ? 'Все категории' : done ? 'К планам' : 'Добавить план'}
+      </button>
+    </div>}
+    {sheet && <Sheet key={sheet} heading={{ ideas:'Банка желаний', create:'Новый план', edit:'Изменить план', remove:'Удалить план?' }[sheet]}
+      busy={busy} close={() => open(null)}>
+      {sheet === 'ideas' ? <>
+        <div className="plan-options">
+          {Object.entries({ours:'Свои планы', free:'Без затрат', out:'До 1 500 ₽'}).map(([id,label]) =>
+            <button key={id} aria-pressed={budget === id} onClick={() => {setPick(null);setBudget(id)}}>{label}</button>)}
         </div>
-
-        {loading ? (
-          <div className="plans-empty"><LoadingHeart /></div>
-        ) : visiblePlans.length === 0 ? (
-          <div className="plans-empty">
-            <IcoList />
-            <p className="plans-empty-text">Пока нет планов.<br />Добавьте ваши мечты и цели!</p>
-          </div>
-        ) : (
-          <div className="plan-list">
-            {visiblePlans.map((plan, i) => {
-              const cat = getCat(plan.category)
-              return (
-                <div key={plan.id} className={`plan-item-new${plan.completed ? ' done' : ''}`} style={{ animationDelay: `${i * 0.04}s` }}>
-                  <button className={`plan-cb${plan.completed ? ' checked' : ''}`} onClick={() => toggleComplete(plan)}>
-                    {plan.completed && <IcoCheck />}
-                  </button>
-                  <div className="plan-main">
-                    <div className={`plan-title-new${plan.completed ? ' striked' : ''}`}>{plan.title}</div>
-                    <span className="plan-cat-badge" style={{ background: cat.bg, color: cat.color }}>
-                      {cat.label}
-                    </span>
-                  </div>
-                  {plan.user_id === session.user.id && (
-                    <button className="plan-del-btn" onClick={() => deletePlan(plan.id)}>
-                      <IcoTrash />
-                    </button>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* Modal */}
-      {showModal && (
-        <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget) setShowModal(false) }}>
-          <div className="modal">
-            <div className="modal-handle" />
-            <h2 className="modal-title">Новый план</h2>
-            <form onSubmit={handleSubmit}>
-              <div className="form-group">
-                <label className="form-label">Что хотите сделать?</label>
-                <input className="form-input" type="text" placeholder="Посетить Париж" value={title} onChange={e => setTitle(e.target.value)} required />
-              </div>
-              <div className="form-group">
-                <label className="form-label">Категория</label>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  {CATEGORIES.map(c => (
-                    <button
-                      key={c.value}
-                      type="button"
-                      onClick={() => setCategory(c.value)}
-                      style={{
-                        padding: '8px 14px',
-                        borderRadius: '12px',
-                        border: `2px solid ${category === c.value ? c.color : 'transparent'}`,
-                        background: c.bg,
-                        color: c.color,
-                        fontFamily: 'var(--font-body)',
-                        fontWeight: 600,
-                        fontSize: '13px',
-                        cursor: 'pointer',
-                        transition: 'border-color 0.2s',
-                      }}
-                    >
-                      {c.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <button className="form-submit" type="submit" disabled={saving}>
-                {saving ? 'Сохраняем...' : 'Добавить план'}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
-    </>
-  )
+        <div className="date-choice">{chosen?.title || (options.length ? 'Доверьте выбор случаю' : 'Добавьте планы или выберите готовую идею')}</div>
+        {options.length > 0 && <button className="plan-primary" disabled={!!chosen && options.length === 1} onClick={draw}>
+          <Shuffle size={17}/>{chosen ? 'Ещё вариант' : 'Выбрать наугад'}
+        </button>}
+        {chosen && budget !== 'ours' && <button onClick={() => open('create',{title:chosen.title,category:'date'})}>В планы</button>}
+        {chosen && budget === 'ours' && <button disabled={!!busy} onClick={() => change('toggle',chosen)}>Отметить выполненным</button>}
+      </> : sheet === 'remove' ? <>
+        <p>{draft.title}</p>
+        <button disabled={!!busy} className="plan-primary" onClick={() => change('remove', draft)}>Удалить</button>
+        <button onClick={() => open('edit',draft)} disabled={!!busy}>Отмена</button>
+      </> : <form onSubmit={e => {e.preventDefault(); if (draft.title.trim()) change(sheet,draft)}}>
+        <textarea autoFocus className="form-input" aria-label="Название плана" rows="3" placeholder="Например, встретить рассвет у воды"
+          value={draft.title} disabled={!!busy} onChange={e => setDraft({...draft,title:e.target.value})}/>
+        <div className="plan-options">{CATEGORIES.map(c =>
+          <button type="button" key={c.value} aria-pressed={draft.category === c.value}
+            onClick={() => setDraft({...draft,category:c.value})}>{c.label}</button>)}</div>
+        <button className="plan-primary" disabled={!!busy || !draft.title.trim()}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
+        {sheet === 'edit' && <button type="button" disabled={!!busy} onClick={() => open('remove', draft)}><Trash2 size={16}/>Удалить план</button>}
+      </form>}
+      {alert}
+    </Sheet>}
+  </section>
 }

@@ -278,7 +278,7 @@ export default function App() {
       case 'moments':
         return <Moments session={session} profile={profile} />
       case 'plans':
-        return <Plans session={session} profile={profile} />
+        return <Plans key={[session.user.id, profile?.partner_id].join('/')} darkMode={darkMode} session={session} profile={profile} />
       case 'mirror':
         return <SyncMirror session={session} profile={profile} darkMode={darkMode} />
       case 'advisor':

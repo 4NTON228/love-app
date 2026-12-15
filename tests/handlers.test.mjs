@@ -73,3 +73,30 @@ test('Offline fallback handles navigation only, without saving private responses
   assert.equal(page.headers.get('cache-control'), 'no-store')
   assert.match(await page.text(), /Вопрос для двоих/)
 })
+
+test('Push proxy serves Web and Node requests without sending any real notification', async t => {
+  const { default: send } = await import('../api/send-push.js')
+  const original = process.env.SUPABASE_URL
+  process.env.SUPABASE_URL = 'https://test.example'
+  t.after(() => {
+    if (original === undefined) delete process.env.SUPABASE_URL
+    else process.env.SUPABASE_URL = original
+  })
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url.href, 'https://test.example/functions/v1/send-notification')
+    assert.equal(options.headers.Authorization, 'Bearer test')
+    assert.deepEqual(JSON.parse(options.body), { recipientId: 'partner', title: 'Hello' })
+    return Response.json({ sent: 1 })
+  })
+  const url = 'https://app.example/api/send-push'
+  assert.equal((await send(new Request(url, { method: 'OPTIONS' }))).status, 204)
+  assert.equal((await send(new Request(url, { method: 'POST' }))).status, 401)
+  const req = { method: 'POST', headers: { authorization: 'Bearer test' }, body: { recipientId: 'partner', title: 'Hello' } }
+  const web = await send(new Request(url, { ...req, body: JSON.stringify(req.body) }))
+  assert.equal(web.status, 200)
+  const node = { setHeader() {}, end(text) { this.json = JSON.parse(text) } }
+  await send(req, node)
+  assert.equal(node.statusCode, 200)
+  assert.equal(node.json.sent, 1)
+  assert.equal(fetch.mock.callCount(), 2)
+})

@@ -154,36 +154,7 @@ export default function InsightsWidget({ session, profile, darkMode }) {
         }
       }
 
-      // 2. Проверяем барометр теплоты
-      const { data: metric } = await supabase
-        .from('warmth_metrics')
-        .select('warmth_index, avg_length, emoji_density, avg_response_time')
-        .eq('user_id', userId)
-        .order('date', { ascending: false })
-        .limit(1)
-        .maybeSingle()
-
-      if (metric) {
-        const wi = metric.warmth_index ?? 0
-        let warmthText = ''
-        if (wi >= 0.7) warmthText = 'Ваш барометр в зелёной зоне — общение живое и тёплое. Так держать!'
-        else if (wi >= 0.4) warmthText = 'Общение в норме. Небольшой жест — эмодзи, вопрос или воспоминание — сделает его теплее.'
-        else {
-          const parts = []
-          if (metric.avg_length < 15) parts.push('короткие ответы')
-          if (metric.emoji_density < 0.05) parts.push('мало эмодзи')
-          if (metric.avg_response_time > 7200) parts.push('долгие паузы')
-          warmthText = `Барометр показывает охлаждение${parts.length ? ': ' + parts.join(', ') : ''}. Напиши партнёру что-то тёплое?`
-        }
-        insights.push({
-          id: 'warmth_status',
-          type: 'warmth',
-          title: wi >= 0.7 ? 'Тепло в отношениях' : wi >= 0.4 ? 'Общение в норме' : 'Барометр в зоне внимания',
-          text: warmthText,
-          priority: wi < 0.4 ? 2 : 0,
-        })
-      }
-
+      // Барометр рассчитывается локально при открытии раздела.
       // 3. Незавершённый диалог
       if (partnerId) {
         const cutoff = new Date(now.getTime() - 8 * 3600000).toISOString()

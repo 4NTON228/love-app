@@ -91,19 +91,26 @@ export default function PrivateJournal({ session, profile: _profile, darkMode, o
   const [text, setText] = useState('')
   const [mood, setMood] = useState(3)
   const [saving, setSaving] = useState(false)
-  const [aiLoading, setAiLoading] = useState(false)
+  const [aiLoading, setAiLoading] = useState(null)
+  const [notice, setNotice] = useState('')
+  const [hasMore, setHasMore] = useState(false)
   const [expandedId, setExpandedId] = useState(null)
   const textareaRef = useRef(null)
 
-  const loadEntries = useCallback(async () => {
+  const loadEntries = useCallback(async (offset = 0) => {
     setLoading(true)
-    const { data } = await supabase
+    setNotice('')
+    const { data, error } = await supabase
       .from('private_journal')
       .select('*')
       .eq('user_id', session.user.id)
-      .order('created_at', { ascending: false })
-      .limit(50)
-    setEntries(data ?? [])
+      .order('created_at', { ascending: false }).order('id')
+      .range(offset, offset + 50)
+    if (error) setNotice('Не удалось загрузить записи. Проверьте соединение.')
+    else {
+      setHasMore(data.length > 50)
+      setEntries(prev => [...(offset ? prev : []), ...data.slice(0, 50)])
+    }
     setLoading(false)
   }, [session.user.id])
 
@@ -123,16 +130,17 @@ export default function PrivateJournal({ session, profile: _profile, darkMode, o
       setText('')
       setMood(3)
       setWriting(false)
-      // Auto-generate AI reflection
-      generateReflection(data.id, data.content)
-    }
+      setNotice('')
+    } else setNotice('Запись не сохранилась. Текст остался в редакторе.')
     setSaving(false)
   }
 
   async function generateReflection(entryId, content) {
-    setAiLoading(true)
+    if (aiLoading || !window.confirm('Передать полный текст этой записи сервису xAI для одного вопроса? Ответ сохранится в дневнике.')) return
+    setNotice('')
+    setAiLoading(entryId)
     try {
-      const { data } = await supabase.functions.invoke('relationship-keeper', {
+      const { data, error } = await supabase.functions.invoke('relationship-keeper', {
         body: {
           messages: [
             {
@@ -144,21 +152,26 @@ export default function PrivateJournal({ session, profile: _profile, darkMode, o
         },
       })
       const reflection = data?.choices?.[0]?.message?.content
-      if (reflection) {
-        await supabase
+      if (error || !reflection) throw new Error('reflection')
+      {
+        const { error: saveError } = await supabase
           .from('private_journal')
           .update({ ai_reflection: reflection })
-          .eq('id', entryId)
+          .eq('id', entryId).select('id').single()
+        if (saveError) throw saveError
         setEntries(prev =>
           prev.map(e => e.id === entryId ? { ...e, ai_reflection: reflection } : e),
         )
       }
-    } catch (_) { /* silent */ }
-    setAiLoading(false)
+    } catch {
+      setNotice('Не удалось получить или сохранить ответ ИИ. Сама запись сохранена.')
+    } finally { setAiLoading(null) }
   }
 
   async function deleteEntry(id) {
-    await supabase.from('private_journal').delete().eq('id', id)
+    if (!confirm('Удалить эту запись из дневника?')) return
+    const { error } = await supabase.from('private_journal').delete().eq('id', id).select('id').single()
+    if (error) return setNotice('Не удалось удалить запись.')
     setEntries(prev => prev.filter(e => e.id !== id))
   }
 
@@ -466,6 +479,7 @@ export default function PrivateJournal({ session, profile: _profile, darkMode, o
         </div>
       </div>
 
+      {notice && <p role="status" style={{ padding: 12 }}>{notice}</p>}
       {/* Write button or compose form */}
       {!writing ? (
         <button className="pj-write-btn" onClick={() => { setWriting(true); setTimeout(() => textareaRef.current?.focus(), 50) }}>
@@ -563,11 +577,16 @@ export default function PrivateJournal({ session, profile: _profile, darkMode, o
                         <div className="pj-reflection-label">Вопрос для рефлексии</div>
                         <div className="pj-reflection-text">{entry.ai_reflection}</div>
                       </div>
-                    ) : aiLoading ? (
+                    ) : aiLoading === entry.id ? (
                       <div className="pj-reflection">
                         <div className="pj-reflection-label">ИИ думает...</div>
                       </div>
-                    ) : null}
+                    ) : (
+                      <button className="pj-convert-btn" disabled={!!aiLoading}
+                        onClick={e => { e.stopPropagation(); generateReflection(entry.id, entry.content) }}>
+                        Разобрать с ИИ · xAI
+                      </button>
+                    )}
 
                     {onConvertToMessage && (
                       <button className="pj-convert-btn" onClick={e => { e.stopPropagation(); handleConvert(entry) }}>
@@ -583,6 +602,7 @@ export default function PrivateJournal({ session, profile: _profile, darkMode, o
           })
         )}
       </div>
+      {hasMore && !loading && <button className="pj-write-btn" onClick={() => loadEntries(entries.length)}>Показать ещё</button>}
     </div>
   )
 }

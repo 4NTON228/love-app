@@ -23,36 +23,24 @@
  * roomKey / roomKeys are non-extractable CryptoKeys — they never leave the heap.
  */
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import {
-  generateIdentityKeys,
-  saveIdentityKeys,
-  loadPublicKeyJwk,
-  loadPrivateKeyJwk,
-  hasLocalKeys,
-  deriveRoomKeyFromJwks,
+  generateIdentityKeys, saveIdentityKeys, getIdentity, fingerprint, historyId, deriveRoomKeyFromJwks,
 } from '../lib/crypto'
 
-const PARTNER_PUBS_PREFIX = 'e2ee_partner_pubs_'
-
-function jwkFingerprint(jwk) {
-  // EC P-256 public JWK is uniquely identified by its x/y coordinates
-  return `${jwk?.x || ''}.${jwk?.y || ''}`
+async function readKey(uid) {
+  const { data, error } = await supabase.from('profiles').select('public_key').eq('id', uid).single()
+  if (error) throw error
+  return data.public_key ? JSON.parse(data.public_key) : null
 }
 
-function loadPartnerPubHistory(partnerId) {
+function previousKeys(uid, pid) {
   try {
-    const raw = localStorage.getItem(PARTNER_PUBS_PREFIX + partnerId)
-    const arr = raw ? JSON.parse(raw) : []
-    return Array.isArray(arr) ? arr : []
+    const saved = localStorage.getItem(historyId(uid, pid)) || localStorage.getItem('e2ee_partner_pubs_' + pid)
+    const entries = JSON.parse(saved || '[]')
+    return entries.filter(item => fingerprint(item?.jwk))
   } catch { return [] }
-}
-
-function savePartnerPubHistory(partnerId, list) {
-  try {
-    localStorage.setItem(PARTNER_PUBS_PREFIX + partnerId, JSON.stringify(list))
-  } catch { /* ignore quota errors */ }
 }
 
 /**
@@ -66,89 +54,65 @@ export function useCrypto(session, profile) {
   const [isReady,     setIsReady]     = useState(false)
   const [cryptoError, setCryptoError] = useState(null)
 
+  const run = useRef(0)
+  const knownPartnerKey = useRef(null)
+  const uid = session?.user?.id
+  const pid = profile?.partner_id
   const initKeys = useCallback(async () => {
-    if (!session?.user?.id) return
-    const uid = session.user.id
-    const partnerId = profile?.partner_id
-
+    const id = ++run.current
+    if (!uid) return
     setCryptoError(null)
-
+    setIsReady(false)
+    setRoomKey(null)
     try {
-      // ── 1. Ensure this device has an identity key pair ──────────────────
-      if (!hasLocalKeys()) {
-        const { publicKeyJwk, privateKeyJwk } = await generateIdentityKeys()
-        saveIdentityKeys(publicKeyJwk, privateKeyJwk)
-        await supabase.from('profiles')
-          .update({ public_key: JSON.stringify(publicKeyJwk) })
-          .eq('id', uid)
-      } else {
-        const pubJwk = loadPublicKeyJwk()
-        const { data: prof } = await supabase.from('profiles')
-          .select('public_key').eq('id', uid).single()
-        if (!prof?.public_key && pubJwk) {
-          await supabase.from('profiles')
-            .update({ public_key: JSON.stringify(pubJwk) })
-            .eq('id', uid)
+      const registered = await readKey(uid)
+      if (run.current !== id) return
+      let pair = getIdentity(uid, registered)
+      if (!registered) {
+        if (!pair) {
+          pair = await generateIdentityKeys()
+          if (run.current !== id) return
+          saveIdentityKeys(uid, pair)
         }
-      }
-
-      // ── 2. No partner yet — crypto ready, no room key ───────────────────
-      if (!partnerId) {
-        setRoomKey(null)
-        setRoomKeys([])
-        setIsReady(true)
+        // First device wins. Never rotate another device's key silently.
+        const { error } = await supabase.from('profiles')
+          .update({ public_key: JSON.stringify(pair.publicKeyJwk) })
+          .eq('id', uid).is('public_key', null).select('id').single()
+        if (error) throw error
+      } else if (!pair || fingerprint(pair.publicKeyJwk) !== fingerprint(registered)) {
+        setCryptoError('Восстановите ключ чата в настройках с помощью копии с прежнего устройства.')
         return
       }
-
-      const { data: partnerProf } = await supabase.from('profiles')
-        .select('public_key').eq('id', partnerId).single()
-
-      const myPrivJwk = loadPrivateKeyJwk()
-
-      // ── 3. Build/refresh the partner public-key history ─────────────────
-      const history = loadPartnerPubHistory(partnerId)   // [{ jwk, fp }, ...] newest first
-      let currentJwk = null
-      if (partnerProf?.public_key) {
-        try { currentJwk = JSON.parse(partnerProf.public_key) } catch { currentJwk = null }
+      if (!pid) return
+      const current = await readKey(pid)
+      if (run.current !== id) return
+      knownPartnerKey.current = current ? JSON.stringify(current) : null
+      const history = previousKeys(uid, pid)
+      if (current && fingerprint(current)) {
+        const fp = fingerprint(current)
+        const old = history.filter(h => fingerprint(h.jwk) !== fp)
+        history.splice(0, history.length, { jwk: current, fp }, ...old)
+        localStorage.setItem(historyId(uid, pid), JSON.stringify(history))
       }
-      if (currentJwk) {
-        const fp = jwkFingerprint(currentJwk)
-        const without = history.filter(h => h.fp !== fp)
-        history.length = 0
-        history.push({ jwk: currentJwk, fp }, ...without)   // newest first
-        savePartnerPubHistory(partnerId, history)
-      }
-
-      if (!history.length) {
-        // Partner hasn't published a key yet — graceful degradation
-        setRoomKey(null)
-        setRoomKeys([])
-        setIsReady(true)
-        return
-      }
-
-      // ── 4. Derive a room key from each historical partner public key ────
-      const derived = []
-      for (const entry of history) {
-        const k = await deriveRoomKeyFromJwks(myPrivJwk, entry.jwk)
-        if (k) derived.push(k)
-      }
-
-      if (!derived.length) {
-        setCryptoError('Не удалось вычислить ключ шифрования')
-      } else {
-        setRoomKey(derived[0])     // newest = encrypt with this
-        setRoomKeys(derived)       // try all when decrypting
-      }
-      setIsReady(true)
-    } catch (err) {
-      console.error('[useCrypto]', err)
-      setCryptoError('Ошибка инициализации шифрования')
-      setIsReady(true)  // still allow app to work in plaintext mode
+      const keys = await Promise.all(history.map(h => deriveRoomKeyFromJwks(pair.privateKeyJwk, h.jwk)))
+      if (run.current !== id) return
+      setRoomKeys(keys.filter(Boolean))
+      if (fingerprint(current) && keys[0]) setRoomKey(keys[0])
+      else setCryptoError('Попросите партнёра открыть чат, чтобы обменяться ключами.')
+    } catch {
+      if (run.current === id) setCryptoError('Не удалось подготовить шифрование. Проверьте соединение.')
+    } finally {
+      if (run.current === id) setIsReady(true)
     }
-  }, [session?.user?.id, profile?.partner_id])
+  }, [uid, pid])
 
-  useEffect(() => { initKeys() }, [initKeys])
+  useEffect(() => {
+    initKeys()
+    const retry = () => initKeys()
+    const cancel = () => { run.current += 1 }
+    window.addEventListener('online', retry)
+    return () => { cancel(); window.removeEventListener('online', retry) }
+  }, [initKeys])
 
   // Re-derive live when the partner publishes a new public key (key rotation)
   useEffect(() => {
@@ -158,7 +122,7 @@ export function useCrypto(session, profile) {
       .channel(`crypto-partner-${partnerId}`)
       .on('postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${partnerId}` },
-        payload => { if (payload.new?.public_key) initKeys() })
+        payload => { if (payload.new?.public_key !== knownPartnerKey.current) initKeys() })
       .subscribe()
     return () => { supabase.removeChannel(ch) }
   }, [profile?.partner_id, initKeys])

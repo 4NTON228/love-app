@@ -1,3 +1,4 @@
+import { pushToUser, isScheduledRequest } from '../_shared/push.ts'
 /**
  * process-time-capsules — Edge Function (Supabase Cron)
  *
@@ -29,9 +30,7 @@ const supabase = createClient(
 
 Deno.serve(async (req) => {
   // Only allow cron/service invocations
-  const authHeader = req.headers.get('Authorization') ?? ''
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-  if (!authHeader.includes(serviceKey.slice(0, 20))) {
+  if (!isScheduledRequest(req)) {
     return new Response('Unauthorized', { status: 401 })
   }
 
@@ -48,8 +47,7 @@ Deno.serve(async (req) => {
       .lte('trigger_date', now)
 
     for (const capsule of dateCapsules ?? []) {
-      await deliverCapsule(capsule)
-      processed++
+      if (await deliverCapsule(capsule)) processed++
     }
 
     // ── 2. Days-triggered capsules ────────────────────────────────
@@ -64,8 +62,7 @@ Deno.serve(async (req) => {
       const deliverAt = new Date(capsule.created_at)
       deliverAt.setDate(deliverAt.getDate() + (capsule.trigger_days ?? 0))
       if (deliverAt <= new Date()) {
-        await deliverCapsule(capsule)
-        processed++
+        if (await deliverCapsule(capsule)) processed++
       }
     }
 
@@ -91,16 +88,14 @@ Deno.serve(async (req) => {
         const silenceSince = new Date(capsule.created_at)
         silenceSince.setHours(silenceSince.getHours() + silenceHours)
         if (new Date() >= silenceSince) {
-          await deliverCapsule(capsule)
-          processed++
+          if (await deliverCapsule(capsule)) processed++
         }
       } else {
         const lastAt = new Date(lastMsg.created_at)
         const silenceSince = new Date(lastAt)
         silenceSince.setHours(silenceSince.getHours() + silenceHours)
         if (new Date() >= silenceSince) {
-          await deliverCapsule(capsule)
-          processed++
+          if (await deliverCapsule(capsule)) processed++
         }
       }
     }
@@ -118,56 +113,13 @@ Deno.serve(async (req) => {
 })
 
 async function deliverCapsule(capsule: Record<string, unknown>) {
-  // Atomic claim: UPDATE only if is_sent is still false.
-  // Concurrent workers will get an empty result and skip — prevents double-delivery.
-  const { data: claimed } = await supabase
-    .from('time_capsules')
-    .update({ is_sent: true, sent_at: new Date().toISOString() })
-    .eq('id', capsule.id)
-    .eq('is_sent', false)
-    .select('id')
+  const { data: sent, error } = await supabase.rpc('deliver_love_capsule', { p_id: capsule.id })
+  if (error) throw error
+  if (!sent) return false
 
-  if (!claimed || claimed.length === 0) return // Another worker already claimed this
-
-  // Insert as a special message (system type)
-  const { error: msgErr } = await supabase.from('messages').insert({
-    user_id: capsule.user_id,
-    text: `💌 Капсула времени от ${new Date(capsule.created_at as string).toLocaleDateString('ru-RU')}: ${capsule.message}`,
-  })
-
-  if (msgErr) {
-    console.error('Failed to deliver capsule', capsule.id, msgErr)
-    // Roll back the claim so it can be retried
-    await supabase
-      .from('time_capsules')
-      .update({ is_sent: false, sent_at: null })
-      .eq('id', capsule.id)
-    return
-  }
-
-  // Send push to partner
   if (capsule.partner_id) {
-    const { data: sub } = await supabase
-      .from('push_subscriptions')
-      .select('subscription')
-      .eq('user_id', capsule.partner_id)
-      .single()
-
-    if (sub?.subscription) {
-      const notifyUrl = `${Deno.env.get('SUPABASE_URL')}/functions/v1/send-notification`
-      const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-      await fetch(notifyUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${serviceKey}`,
-        },
-        body: JSON.stringify({
-          recipientId: capsule.partner_id,
-          title: '💌 Капсула времени открылась',
-          body: 'Тебе написали из прошлого — загляни в чат',
-        }),
-      }).catch(() => {})
-    }
+    await pushToUser(supabase, String(capsule.partner_id), '💌 Капсула времени открылась',
+      'Тебе написали из прошлого. Загляни в чат.')
   }
+  return true
 }

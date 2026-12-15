@@ -1,3 +1,4 @@
+import { exportBackup, restoreBackup, forgetIdentity, generateIdentityKeys, getIdentity, saveIdentityKeys, fingerprint } from '../lib/crypto'
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 import { subscribeToPush } from '../lib/push'
@@ -350,7 +351,9 @@ export default function Settings({ session, profile, onProfileUpdate, onNavigate
       const { error } = await supabase.rpc('delete_user_account')
       if (error) throw error
       // Очищаем localStorage
-      localStorage.clear()
+      forgetIdentity(session.user.id)
+      localStorage.removeItem('ob_done_' + session.user.id)
+      localStorage.removeItem('pendingInvite')
       await supabase.auth.signOut()
     } catch (err) {
       alert('Ошибка при удалении: ' + (err.message || JSON.stringify(err)))
@@ -714,6 +717,8 @@ export default function Settings({ session, profile, onProfileUpdate, onNavigate
           {saved ? 'Сохранено!' : saving ? 'Сохраняем...' : 'Сохранить послание'}
         </button>
 
+        <ChatBackup uid={session.user.id} pid={profile?.partner_id} />
+
         {/* Notifications */}
         <div className="settings-section">
           <div className="settings-section-title">Уведомления</div>
@@ -749,5 +754,66 @@ export default function Settings({ session, profile, onProfileUpdate, onNavigate
         </div>
       </div>
     </>
+  )
+}
+
+function ChatBackup({ uid, pid }) {
+  const [password, setPassword] = useState('')
+  const [file, setFile] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState('')
+
+  async function transfer(action) {
+    if (busy) return
+    setBusy(true)
+    setNote('')
+    try {
+      const { data, error } = await supabase.from('profiles').select('public_key').eq('id', uid).single()
+      if (error) throw error
+      if (!data.public_key) return setNote('Сначала откройте чат и дождитесь создания ключа.')
+      const registered = JSON.parse(data.public_key)
+      if (action === 'restore') {
+        if (!file || file.size > 1024 * 1024) return setNote('Выберите файл копии до 1 МБ.')
+        await restoreBackup(uid, registered, password, await file.text())
+        setNote('Ключ восстановлен. Откройте чат.')
+      } else if (action === 'reset') {
+        const pair = getIdentity(uid, registered)
+        if (pair && fingerprint(pair.publicKeyJwk) === fingerprint(registered)) return setNote('Ключ есть на этом устройстве. Сохраните его копию.')
+        if (!confirm('Создать новый ключ? Прежние сообщения на этом устройстве останутся недоступны. На других устройствах понадобится копия нового ключа.')) return
+        const next = await generateIdentityKeys()
+        const { error: updateError } = await supabase.from('profiles').update({ public_key: JSON.stringify(next.publicKeyJwk) })
+          .eq('id', uid).eq('public_key', data.public_key).select('id').single()
+        if (updateError) throw updateError
+        saveIdentityKeys(uid, next)
+        setNote('Создан новый ключ. Сохраните его копию.')
+      } else {
+        const content = await exportBackup(uid, pid, registered, password)
+        const link = document.createElement('a')
+        link.href = URL.createObjectURL(new Blob([content], { type: 'application/json' }))
+        link.download = 'love-chat-key.json'
+        link.click()
+        setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+        setNote('Сохраните файл в надёжном месте. Храните пароль отдельно.')
+      }
+      setPassword('')
+    } catch {
+      setNote(action === 'restore' ? 'Проверьте пароль, файл и аккаунт.' : 'Ключ недоступен. Проверьте соединение и откройте чат на прежнем устройстве.')
+    } finally { setBusy(false) }
+  }
+  return (
+    <details className="settings-section">
+      <summary className="settings-section-title" style={{ cursor: 'pointer' }}>Ключ чата · резервная копия</summary>
+      <div className="settings-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 12, fontSize: 14 }}>
+        <span>Перед сменой телефона сохраните ключ. Для восстановления на новом устройстве выберите файл и введите тот же пароль. В копии нет переписки.</span>
+        <input type="password" autoComplete="new-password" placeholder="Пароль · минимум 12 символов"
+          value={password} onChange={e => setPassword(e.target.value)} style={{ fontSize: 16, padding: 10, borderRadius: 12 }} />
+        <button className="settings-save-btn" disabled={busy || password.length < 12} onClick={() => transfer('save')}>Сохранить копию ключа</button>
+        <input type="file" accept=".json,application/json" onChange={e => setFile(e.target.files[0])} />
+        <button className="settings-save-btn" disabled={busy || !file || !password} onClick={() => transfer('restore')}>Восстановить из файла</button>
+        <button type="button" disabled={busy} style={{ background: 'transparent', border: 0, color: 'var(--text)' }}
+          onClick={() => transfer('reset')}>Нет доступа к старому устройству и копии</button>
+        {note && <span role="status">{note}</span>}
+      </div>
+    </details>
   )
 }

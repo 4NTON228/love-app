@@ -1,3 +1,5 @@
+import { useCrypto } from '../hooks/useCrypto'
+import { messageFields } from '../lib/crypto'
 import { useState } from 'react'
 import { supabase } from '../lib/supabase'
 
@@ -199,6 +201,8 @@ export default function EmotionTranslator({ session, profile, darkMode, initialT
     setTimeout(() => setCopied(false), 2000)
   }
 
+  const { roomKey, cryptoError } = useCrypto(session, profile)
+
   async function sendToPartner() {
     if (!result?.rewritten || sending) return
 
@@ -216,13 +220,13 @@ export default function EmotionTranslator({ session, profile, darkMode, initialT
       } else {
         const { error: insErr } = await supabase.from('messages').insert({
           user_id: session.user.id,
-          text: result.rewritten,
+          ...await messageFields(result.rewritten, roomKey),
         })
         if (insErr) throw insErr
         setSent(true)
       }
     } catch (e) {
-      setError('Не удалось отправить сообщение — попробуй снова')
+      setError(cryptoError || 'Не удалось отправить сообщение — попробуй снова')
       console.error('[EmotionTranslator sendToPartner]', e)
     }
     setSending(false)

@@ -31,10 +31,17 @@ export async function subscribeToPush(userId) {
     }
 
     let sub = await reg.pushManager.getSubscription()
+    const requested = urlBase64ToUint8Array(vapidKey)
+    const previous = sub?.options?.applicationServerKey
+    if (previous && (previous.byteLength !== requested.length ||
+      new Uint8Array(previous).some((value, i) => value !== requested[i]))) {
+      if (!await sub.unsubscribe()) return false
+      sub = null
+    }
     if (!sub) {
       sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapidKey),
+        applicationServerKey: requested,
       })
     }
 

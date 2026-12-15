@@ -1,3 +1,4 @@
+import { usePhotos } from '../hooks/useMedia'
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../lib/supabase'
@@ -21,6 +22,7 @@ export default function LoveStory({ session, profile, partnerName, coupleStart, 
   const pid = profile?.partner_id
 
   const [data, setData] = useState(null)
+  const photos = usePhotos(data?.photos)
   const [idx, setIdx] = useState(0)
   const touchRef = useRef(null)
 
@@ -156,7 +158,7 @@ export default function LoveStory({ session, profile, partnerName, coupleStart, 
             <div className="ls-num ls-in d1">{data.photoCount}</div>
             <div className="ls-numsub ls-in d2">{plural(data.photoCount, 'момент', 'момента', 'моментов')} сохранено</div>
             <div className="ls-collage ls-in d3">
-              {data.photos.slice(0, 6).map((p, i) => (
+              {photos.slice(0, 6).map((p, i) => (
                 <div className="ls-cell" key={i} style={{ animationDelay: `${0.3 + i * 0.08}s` }}>
                   {(p.thumb_url || p.photo_url)
                     ? <img src={p.thumb_url || p.photo_url} alt="" />

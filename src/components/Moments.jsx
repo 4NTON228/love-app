@@ -1,8 +1,9 @@
+import { usePhotos } from '../hooks/useMedia'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../lib/supabase'
 import { sendPushNotification } from '../lib/push'
-import { processAndUpload, validateImageFile } from '../lib/mediaUtils'
+import { processAndUpload, validateImageFile, deleteWithMedia, removeMedia } from '../lib/mediaUtils'
 import { toast } from '../lib/helpers'
 
 /* ── SVG icons ── */
@@ -505,7 +506,8 @@ function StoriesViewer({ stories, startIdx, onClose, onToggleLike }) {
 export default function Moments({ session, profile }) {
   const uid = session?.user?.id
   const pid = profile?.partner_id
-  const [moments, setMoments] = useState([])
+  const [rows, setMoments] = useState([])
+  const moments = usePhotos(rows)
   const [showModal, setShowModal] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -554,18 +556,19 @@ export default function Moments({ session, profile }) {
       let thumbUrl = null
       if (photo) {
         setUploadStage('Сжимаем фото…')
-        const base = `moments/${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-        setUploadStage('Загружаем…')
-        const res = await processAndUpload(photo, base)
-        photoUrl = res.publicUrl
-        thumbUrl = res.thumbPublicUrl
+        const res = await processAndUpload(photo, uid, pid)
+        photoUrl = res.full
+        thumbUrl = res.thumb
       }
       setUploadStage('Сохраняем…')
       const { error } = await supabase.from('moments').insert({
         user_id: session.user.id, title: title.trim(), description, mood,
         photo_url: photoUrl, thumb_url: thumbUrl,
       })
-      if (error) throw error
+      if (error) {
+        await removeMedia(uid, [photoUrl, thumbUrl])
+        throw error
+      }
 
       resetForm(); setShowModal(false); loadMoments()
       toast.success('Момент сохранён')
@@ -588,10 +591,11 @@ export default function Moments({ session, profile }) {
 
   async function deleteMoment(id) {
     if (!confirm('Удалить этот момент?')) return
-    const { error } = await supabase.from('moments').delete().eq('id', id)
-    if (error) { toast.error('Не удалось удалить'); return }
+    const result = await deleteWithMedia('moments', id, uid, ['photo_url', 'thumb_url'])
+    if (result === 'failed') { toast.error('Не удалось удалить'); return }
     setMoments(prev => prev.filter(m => m.id !== id))
-    toast.success('Момент удалён')
+    if (result === 'retained') toast.error('Запись удалена. Файлы могли остаться в хранилище.')
+    else toast.success('Момент удалён')
   }
 
   function resetForm() {

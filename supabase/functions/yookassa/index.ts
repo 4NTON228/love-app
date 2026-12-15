@@ -7,6 +7,7 @@
  *
  * Секреты в Supabase Dashboard → Settings → Edge Functions:
  *   YK_SHOP_ID     — ID магазина из ЛК ЮKassa
+ *   APP_URL        — HTTPS адрес приложения
  *   YK_SECRET_KEY  — Секретный ключ из ЛК ЮKassa
  */
 
@@ -57,9 +58,13 @@ Deno.serve(async (req) => {
 
       const body = await req.json()
       const plan = body.plan ?? 'premium'
+      if (!['premium', 'premium_yearly'].includes(plan)) {
+        return new Response(JSON.stringify({ error: 'Неизвестный тариф' }), { status: 400, headers: cors })
+      }
       const amount = plan === 'premium_yearly' ? 2490 : 299  // руб.
       const description = plan === 'premium_yearly' ? 'Love App Premium — 1 год' : 'Love App Premium — 1 месяц'
-      const returnUrl = body.returnUrl ?? Deno.env.get('SUPABASE_URL')!.replace('supabase.co', 'netlify.app')
+      const returnUrl = new URL('/?tab=premium&payment=success', Deno.env.get('APP_URL'))
+      if (returnUrl.protocol !== 'https:') throw new Error('APP_URL must be HTTPS')
 
       // Создаём платёж в ЮKassa
       const ykRes = await fetch(`${YK_URL}/payments`, {
@@ -69,31 +74,21 @@ Deno.serve(async (req) => {
           amount: { value: String(amount) + '.00', currency: 'RUB' },
           confirmation: {
             type: 'redirect',
-            return_url: returnUrl + '/?payment=success',
+            return_url: returnUrl.href,
           },
           capture: true,
           description,
-          save_payment_method: true,   // сохраняем карту для автопродления
           metadata: { user_id: user.id, plan },
         }),
       })
 
       const ykData = await ykRes.json()
       if (!ykRes.ok) {
-        console.error('ЮKassa error:', ykData)
+        console.error('ЮKassa error:', ykRes.status)
         return new Response(JSON.stringify({ error: 'Ошибка создания платежа' }), { status: 500, headers: cors })
       }
 
-      // Сохраняем pending-запись в БД
-      await supabase.from('subscriptions').upsert({
-        user_id: user.id,
-        status: 'inactive',
-        plan,
-        price_rub: amount,
-        yk_payment_id: ykData.id,
-        updated_at: new Date().toISOString(),
-      }, { onConflict: 'user_id' })
-
+      // Existing access remains untouched until a payment is confirmed.
       return new Response(JSON.stringify({
         payment_id: ykData.id,
         confirmation_url: ykData.confirmation.confirmation_url,
@@ -109,64 +104,51 @@ Deno.serve(async (req) => {
       const { data: { user } } = await supabase.auth.getUser(authHeader.replace('Bearer ', ''))
       if (!user) return new Response(JSON.stringify({ active: false }), { headers: cors })
 
-      const { data: sub } = await supabase
-        .from('subscriptions')
-        .select('status, plan, expires_at, started_at')
-        .eq('user_id', user.id)
-        .single()
-
-      const active = sub?.status === 'active' && sub?.expires_at && new Date(sub.expires_at) > new Date()
-      return new Response(JSON.stringify({ active: !!active, subscription: sub }), { headers: cors })
+      const { data: me, error: profileError } = await supabase.from('profiles')
+        .select('partner_id').eq('id', user.id).single()
+      if (profileError) throw profileError
+      const users = [user.id]
+      if (me?.partner_id) {
+        const { data: partner, error } = await supabase.from('profiles').select('id')
+          .eq('id', me.partner_id).eq('partner_id', user.id).maybeSingle()
+        if (error) throw error
+        if (partner) users.push(partner.id)
+      }
+      const { data: sub, error } = await supabase.from('subscriptions')
+        .select('status, plan, expires_at, started_at').in('user_id', users)
+        .in('status', ['active','cancelled']).gt('expires_at', new Date().toISOString())
+        .order('expires_at', { ascending: false }).limit(1).maybeSingle()
+      if (error) throw error
+      return new Response(JSON.stringify({ active: !!sub, subscription: sub }), { headers: cors })
     }
 
     // ── Вебхук от ЮKassa ─────────────────────────────────────────────────
     if (action === 'webhook' && req.method === 'POST') {
       const event = await req.json()
-      console.log('ЮKassa webhook:', event.event, event.object?.id)
+      const id = event.object?.id
+      if (!['payment.succeeded','payment.canceled'].includes(event.event)) return new Response('ok')
+      if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) return new Response('Invalid id', { status: 400 })
 
-      const supabase = supabaseAdmin()
-      const payment = event.object
-      const userId = payment?.metadata?.user_id
-      const plan = payment?.metadata?.plan ?? 'premium'
-
-      if (!userId || !payment?.id) {
-        return new Response('ok', { headers: cors })
-      }
-
-      // Логируем событие
-      await supabase.from('payment_events').insert({
-        user_id: userId,
-        yk_payment_id: payment.id,
-        event_type: event.event,
-        amount_rub: payment.amount ? Math.round(parseFloat(payment.amount.value)) : null,
-        raw: event,
+      // Fetch authoritative state using the shop's credentials, independent of the notification payload.
+      const check = await fetch(YK_URL + '/payments/' + encodeURIComponent(id), {
+        headers: { Authorization: ykHeaders().Authorization },
       })
-
-      if (event.event === 'payment.succeeded') {
-        const months = plan === 'premium_yearly' ? 12 : 1
-        const expiresAt = new Date()
-        expiresAt.setMonth(expiresAt.getMonth() + months)
-
-        await supabase.from('subscriptions').upsert({
-          user_id: userId,
-          status: 'active',
-          plan,
-          price_rub: Math.round(parseFloat(payment.amount.value)),
-          started_at: new Date().toISOString(),
-          expires_at: expiresAt.toISOString(),
-          yk_payment_id: payment.id,
-          yk_payment_method_id: payment.payment_method?.id ?? null,
-          updated_at: new Date().toISOString(),
-        }, { onConflict: 'user_id' })
+      if (!check.ok) return new Response('Unable to verify payment', { status: 502 })
+      const payment = await check.json()
+      const plan = payment.metadata?.plan
+      const amount = plan === 'premium_yearly' ? 2490 : plan === 'premium' ? 299 : 0
+      if (payment.id !== id || 'payment.' + payment.status !== event.event ||
+          (payment.status === 'succeeded' && payment.paid !== true) ||
+          !payment.metadata?.user_id || !amount || payment.amount?.currency !== 'RUB' ||
+          payment.amount?.value !== amount + '.00') {
+        return new Response('Payment mismatch', { status: 400 })
       }
-
-      if (event.event === 'payment.canceled') {
-        await supabase.from('subscriptions')
-          .update({ status: 'inactive', updated_at: new Date().toISOString() })
-          .eq('user_id', userId)
-      }
-
-      return new Response('ok', { headers: cors })
+      const { error } = await supabaseAdmin().rpc('record_love_payment', {
+        p_user: payment.metadata.user_id, p_payment: id, p_plan: plan,
+        p_amount: amount, p_event: event.event,
+      })
+      if (error) throw error
+      return new Response('ok')
     }
 
     // ── Отмена подписки ──────────────────────────────────────────────────
@@ -179,11 +161,12 @@ Deno.serve(async (req) => {
       if (!user) return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401, headers: cors })
 
       // Помечаем как отменённую (продолжает работать до expires_at)
-      await supabase.from('subscriptions').update({
+      const { error } = await supabase.from('subscriptions').update({
         cancelled_at: new Date().toISOString(),
         status: 'cancelled',
         updated_at: new Date().toISOString(),
-      }).eq('user_id', user.id)
+      }).eq('user_id', user.id).eq('status', 'active').select('id').single()
+      if (error) throw error
 
       return new Response(JSON.stringify({ ok: true, message: 'Подписка отменена. Доступ сохранится до конца периода.' }), { headers: cors })
     }
@@ -191,7 +174,7 @@ Deno.serve(async (req) => {
     return new Response(JSON.stringify({ error: 'Unknown action' }), { status: 400, headers: cors })
 
   } catch (e) {
-    console.error(e)
-    return new Response(JSON.stringify({ error: String(e) }), { status: 500, headers: cors })
+    console.error('Payment processing error', e instanceof Error ? e.name : 'database')
+    return new Response(JSON.stringify({ error: 'Не удалось обработать платёж' }), { status: 500, headers: cors })
   }
 })

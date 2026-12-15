@@ -1,8 +1,10 @@
+import { useChatMedia } from '../hooks/useMedia'
+import { deleteWithMedia, isPrivate, removeMedia, uploadChatFile } from '../lib/mediaUtils'
 import { useState, useEffect, useRef, memo, useMemo, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 import { sendPushNotification } from '../lib/push'
 import { useCrypto } from '../hooks/useCrypto'
-import { encryptMessage, safeDecryptWithKeys, isMessageEncrypted } from '../lib/crypto'
+import { messageFields, encryptMessage, safeDecryptWithKeys, isMessageEncrypted } from '../lib/crypto'
 
 const REACTIONS = ['❤️','🔥','😍','😂','👍','💔']
 const VALID_REACTIONS = new Set(REACTIONS)
@@ -101,21 +103,23 @@ function hasValidReactions(reactions) {
   return validKeys.length > 0
 }
 
+// Render user content as React text nodes, including labels and highlighted matches.
 function parseText(text) {
-  if (!text) return ''
-  let s = text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-  return s
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/\*(.+?)\*/g, '<em>$1</em>')
-    .replace(/__(.+?)__/g, '<u>$1</u>')
-    .replace(/~~(.+?)~~/g, '<s>$1</s>')
-    .replace(/`(.+?)`/g, '<code style="background:rgba(200,51,74,0.1);border-radius:4px;padding:1px 5px;font-family:monospace;font-size:13px">$1</code>')
-    .replace(/\[(.+?)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener" style="color:#C8334A;text-decoration:underline">$1</a>')
-    .replace(/^&gt; (.+)$/gm, '<blockquote style="border-left:3px solid #C8334A;margin:4px 0;padding:2px 8px;opacity:0.8">$1</blockquote>')
-    .replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener" style="color:#C8334A;text-decoration:underline">$1</a>')
+  const tokens = /(\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>]+|\*\*[^*\n]+\*\*|\*[^*\n]+\*|__[^_\n]+__|~~[^~\n]+~~|\x60[^\x60\n]+\x60|^> [^\n]+)/gm
+  return text.split(tokens).map((part, i) => {
+    if (i % 2 === 0) return part
+    const link = part.match(/^\[([^\]]+)\]\((.+)\)$/)
+    if (link || /^https?:\/\//.test(part)) {
+      return <a key={i} href={link ? link[2] : part} target="_blank" rel="noopener noreferrer"
+        style={{ color: 'inherit', textDecoration: 'underline' }}>{link ? link[1] : part}</a>
+    }
+    if (part.startsWith('**')) return <strong key={i}>{part.slice(2,-2)}</strong>
+    if (part.startsWith('*')) return <em key={i}>{part.slice(1,-1)}</em>
+    if (part.startsWith('__')) return <u key={i}>{part.slice(2,-2)}</u>
+    if (part.startsWith('~~')) return <s key={i}>{part.slice(2,-2)}</s>
+    if (part.startsWith('> ')) return <span key={i} style={{ borderLeft: '3px solid currentColor', paddingLeft: 8 }}>{part.slice(2)}</span>
+    return <code key={i}>{part.slice(1,-1)}</code>
+  })
 }
 
 async function compressImage(file) {
@@ -380,7 +384,7 @@ const ReplyPreview = memo(function ReplyPreview({ msg, isMine, dark, uid, partne
           {msg.photo_url && !msg.text ? 'Фото' : (msg.text || '')}
         </div>
       </div>
-      {msg.photo_url && (
+      {msg.photo_url && !isPrivate(msg.photo_url) && (
         <img src={msg.photo_url} style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}/>
       )}
     </div>
@@ -470,7 +474,7 @@ const TextBubble = memo(function TextBubble({ msg, isMine, dark, radius, bg, col
         />
       )}
       {msg.text && (
-        <span dangerouslySetInnerHTML={{ __html: parseText(msg.text) }} />
+        <span>{parseText(msg.text)}</span>
       )}
       <div style={{
         fontSize: 10, opacity: 0.65, textAlign: 'right', marginTop: 3,
@@ -495,17 +499,18 @@ const TextBubble = memo(function TextBubble({ msg, isMine, dark, radius, bg, col
 })
 
 const Message = memo(function Message({
-  msg, isMine, dark, uid, partnerName, partnerAvatar: _partnerAvatar,
+  msg: raw, roomKeys, isMine, dark, uid, partnerName, partnerAvatar: _partnerAvatar,
   onLongPress, onReact, onReply, onPhotoOpen,
   isFirst: _isFirst, isLast, showAv: _showAv,
   messages,
 }) {
-  const readAt = msg.read_at || null
+  const readAt = raw.read_at || null
   const timerRef    = useRef(null)
   const movedRef    = useRef(false)
   const posRef      = useRef({ x: 0, y: 0 })
   const lastTap     = useRef(0)
   const bubbleRef   = useRef(null)
+  const { message: msg, waiting, failed, retry } = useChatMedia(raw, roomKeys, bubbleRef)
   const swipeStartX = useRef(0)
   const swipingRef  = useRef(false)
   const isTouchRef  = useRef(false)
@@ -606,7 +611,12 @@ const Message = memo(function Message({
         onMouseLeave={endPress}
         onContextMenu={e => { e.preventDefault(); onLongPress(msg) }}
       >
-        {msg.is_video_circle && msg.video_url ? (
+        {waiting ? (
+          <button type="button" disabled={!failed} onClick={retry}
+            style={{ border: 0, borderRadius: 16, padding: 14, color: bubbleColor, background: bubbleBg }}>
+            {failed ? 'Вложение недоступно · Повторить' : 'Открываем вложение…'}
+          </button>
+        ) : msg.is_video_circle && msg.video_url ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: isMine ? 'flex-end' : 'flex-start' }}>
             {replyData && (
               <div style={{
@@ -678,7 +688,7 @@ const PhotoLightbox = memo(function PhotoLightbox({ url, onClose }) {
   )
 })
 
-const ContextMenu = memo(function ContextMenu({ menu, dark, onClose, onEdit, onDelete, onPin, onCopy: _onCopy, onReply, onReact }) {
+const ContextMenu = memo(function ContextMenu({ menu, favorite, onFavorite, dark, onClose, onEdit, onDelete, onPin, onCopy: _onCopy, onReply, onReact }) {
   if (!menu) return null
 
   const menuBg    = dark ? '#1E0A10' : '#fff'
@@ -742,6 +752,10 @@ const ContextMenu = memo(function ContextMenu({ menu, dark, onClose, onEdit, onD
           Ответить
         </button>
 
+        <button style={btnStyle} onClick={() => { onFavorite(menu.msgId); onClose() }}>
+          <Icon d="M5 3h14v18l-7-5-7 5z" />
+          {favorite ? 'Убрать из избранного' : 'В избранное'}
+        </button>
         {menu.isMe && menu.text && (
           <button style={btnStyle} onClick={() => { onEdit(menu.msgId, menu.text); onClose() }}>
             <Icon d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.1 2.1 0 013 3L12 15l-4 1 1-4z" />
@@ -778,9 +792,10 @@ const ContextMenu = memo(function ContextMenu({ menu, dark, onClose, onEdit, onD
   )
 })
 
-const SearchOverlay = memo(function SearchOverlay({ messages, dark, onClose }) {
+const SearchOverlay = memo(function SearchOverlay({ messages, favorites, dark, onClose, loadMore, loadingMore, allLoaded }) {
   const [query, setQuery] = useState('')
   const [idx, setIdx]     = useState(0)
+  const [savedOnly, setSavedOnly] = useState(false)
 
   const SURF_S  = dark ? '#1E0A10' : '#FFFFFF'
   const INK_S   = dark ? '#F5E8EA' : '#1C0A0E'
@@ -788,10 +803,10 @@ const SearchOverlay = memo(function SearchOverlay({ messages, dark, onClose }) {
   const BDR_S   = dark ? 'rgba(232,85,106,0.18)' : 'rgba(200,51,74,0.13)'
 
   const results = useMemo(() => {
-    if (!query.trim()) return []
-    const q = query.toLowerCase()
-    return messages.filter(m => m.text?.toLowerCase().includes(q))
-  }, [query, messages])
+    const q = query.trim().toLowerCase()
+    if (!q && !savedOnly) return []
+    return messages.filter(m => (!savedOnly || favorites.includes(m.id)) && (!q || m.text?.toLowerCase().includes(q)))
+  }, [query, messages, favorites, savedOnly])
 
   const goTo = useCallback((i) => {
     const msg = results[i]; if (!msg) return
@@ -813,8 +828,8 @@ const SearchOverlay = memo(function SearchOverlay({ messages, dark, onClose }) {
   function highlight(text) {
     if (!text || !query.trim()) return text || ''
     const safe = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    return text.replace(new RegExp(`(${safe})`, 'gi'),
-      '<mark style="background:rgba(200,51,74,0.3);border-radius:2px;padding:0 1px">$1</mark>')
+    return text.split(new RegExp('(' + safe + ')', 'gi')).map((part, i) =>
+      i % 2 ? <mark key={i} style={{ background: '#ffcbcf', borderRadius: 3 }}>{part}</mark> : part)
   }
 
   return (
@@ -825,7 +840,7 @@ const SearchOverlay = memo(function SearchOverlay({ messages, dark, onClose }) {
           cursor: 'pointer', color: '#C8334A', fontSize: 22, lineHeight: 1, padding: '2px 4px' }}>←</button>
         <input autoFocus value={query} onChange={e => { setQuery(e.target.value); setIdx(0) }}
           placeholder="Поиск по сообщениям..."
-          style={{ flex: 1, border: 'none', background: 'none', fontSize: 15,
+          style={{ flex: 1, minWidth: 0, border: 'none', background: 'none', fontSize: 16,
             color: INK_S, outline: 'none', fontFamily: "'DM Sans',sans-serif" }}/>
         {results.length > 0 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
@@ -837,19 +852,29 @@ const SearchOverlay = memo(function SearchOverlay({ messages, dark, onClose }) {
           </div>
         )}
       </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', gap: 8 }}>
+        <button aria-pressed={savedOnly} onClick={() => { setSavedOnly(!savedOnly); setIdx(0) }}
+          style={{ padding: '9px 14px', borderRadius: 20, color: savedOnly ? 'white' : INK_S, background: savedOnly ? GRAD : 'transparent', border: '1px solid #d94665' }}>
+          ★ Избранное
+        </button>
+        {!allLoaded && <button onClick={loadMore} disabled={loadingMore} style={{ border: 0, color: INK_S, background: 'none' }}>
+          {loadingMore ? 'Загрузка…' : 'Искать в более ранних'}
+        </button>}
+      </div>
       <div style={{ flex: 1, overflowY: 'auto', WebkitOverflowScrolling: 'touch' }}>
-        {query && results.length === 0 && (
+        {(query || savedOnly) && results.length === 0 && (
           <div style={{ textAlign: 'center', padding: '40px 20px', color: MUTED_S, fontSize: 14 }}>
-            Ничего не найдено
+            {savedOnly ? 'В загруженной переписке нет подходящих закладок. Удерживайте сообщение, чтобы добавить его в избранное на этом устройстве.' : 'Ничего не найдено'}
           </div>
         )}
         {results.map((msg, i) => (
-          <div key={msg.id} onClick={() => goTo(i)} style={{
+          <div key={msg.id} onClick={() => { goTo(i); onClose() }} style={{
             padding: '10px 16px', borderBottom: `0.5px solid ${BDR_S}`,
             background: i === idx ? 'rgba(200,51,74,0.08)' : 'none', cursor: 'pointer' }}>
             <div style={{ fontSize: 11, color: '#C8334A', marginBottom: 3 }}>{fmtDateSep(msg.created_at)}</div>
-            <div style={{ fontSize: 14, color: INK_S }}
-              dangerouslySetInnerHTML={{ __html: highlight(msg.text) }}/>
+            <div style={{ fontSize: 14, color: INK_S, overflowWrap: 'anywhere' }}>
+              {highlight(msg.text || (msg.photo_url ? 'Фото' : msg.is_voice ? 'Аудио' : msg.is_video_circle ? 'Видео' : 'Сообщение'))}
+            </div>
           </div>
         ))}
       </div>
@@ -930,15 +955,28 @@ export default function Chat({ session, profile, darkMode }) {
   const voiceCancelledRef = useRef(false)
 
   // ── E2EE ────────────────────────────────────────────────────────────────────
-  const { roomKey, roomKeys } = useCrypto(session, profile)
+  const { roomKey, roomKeys, cryptoError, refreshKeys } = useCrypto(session, profile)
+  const [sendError, setSendError] = useState('')
+  const [loadError, setLoadError] = useState(false)
+  const beforeEdit = useRef('')
+  const [online, setOnline] = useState(navigator.onLine)
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine)
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
+    return () => {
+      window.removeEventListener('online', update)
+      window.removeEventListener('offline', update)
+    }
+  }, [])
 
   // Enrich a raw DB message with decrypted text (mutates a copy, never original)
   const decryptMsg = useCallback(async (m) => {
     if (!isMessageEncrypted(m)) return m
-    if (!roomKeys?.length) return { ...m, _decryptFailed: false, _legacy: false }
+    if (!roomKeys.length) return { ...m, text: null, _decryptFailed: true }
     const { ok, text } = await safeDecryptWithKeys(m.ciphertext, roomKeys)
     return ok
-      ? { ...m, text }          // text field now holds plaintext — no other component changes needed
+      ? { ...m, text, _decryptFailed: false }
       : { ...m, text: null, _decryptFailed: true }
   }, [roomKeys])
 
@@ -957,7 +995,14 @@ export default function Chat({ session, profile, darkMode }) {
   // Re-decrypt all messages whenever the room keys become available / change
   useEffect(() => {
     if (!roomKeys?.length || !messages.length) return
-    decryptBatch(messages).then(setMessages)
+    let cancelled = false
+    const encrypted = messages.filter(isMessageEncrypted)
+    decryptBatch(encrypted).then(batch => {
+      if (cancelled) return
+      const updated = new Map(encrypted.map((m, i) => [m, batch[i]]))
+      setMessages(prev => prev.map(m => updated.get(m) || m))
+    })
+    return () => { cancelled = true }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomKeys])
   // ─────────────────────────────────────────────────────────────────────────────
@@ -973,6 +1018,50 @@ export default function Chat({ session, profile, darkMode }) {
   const GRAD = 'var(--bubble-mine, linear-gradient(135deg, #C8334A, #8B1A2C))'
   const uid = session?.user?.id
   const pid = profile?.partner_id
+  const favId = ['love.saved', uid, pid].join('.')
+  const [favorites, setFavorites] = useState(() => {
+    try {
+      const ids = JSON.parse(localStorage.getItem(favId))
+      return Array.isArray(ids) ? ids : []
+    } catch { return [] }
+  })
+  function toggleFavorite(id) {
+    const next = favorites.includes(id) ? favorites.filter(x => x !== id) : [...favorites, id]
+    try {
+      localStorage.setItem(favId, JSON.stringify(next))
+      setFavorites(next)
+    } catch { setSendError('Не удалось сохранить закладку на устройстве.') }
+  }
+
+  // The draft is scoped to this pair and tab. Do not persist edits or unencrypted drafts.
+  const draftId = ['love.draft', uid, pid].join('.')
+  const [draftReady, setDraftReady] = useState(false)
+  const draftRun = useRef(0)
+  useEffect(() => {
+    if (!roomKeys.length || draftReady) return
+    let cancelled = false
+    async function restore() {
+      try {
+        const saved = sessionStorage.getItem(draftId)
+        if (!saved) return
+        const draft = await safeDecryptWithKeys(saved, roomKeys)
+        if (!cancelled && draft.ok) setNewText(value => value || draft.text)
+      } finally { if (!cancelled) setDraftReady(true) }
+    }
+    restore().catch(() => {})
+    return () => { cancelled = true }
+  }, [roomKeys, draftId, draftReady])
+  useEffect(() => {
+    if (!draftReady || !roomKey || editingId) return
+    const run = ++draftRun.current
+    if (!newText.trim()) {
+      try { sessionStorage.removeItem(draftId) } catch { /* disabled storage */ }
+      return
+    }
+    encryptMessage(newText, roomKey).then(envelope => {
+      if (run === draftRun.current) sessionStorage.setItem(draftId, envelope)
+    }).catch(() => {})
+  }, [draftReady, draftId, newText, roomKey, editingId])
 
   // Фильтр только своей пары (uid + partner_id)
   function applyPairFilter(query) {
@@ -981,11 +1070,26 @@ export default function Chat({ session, profile, darkMode }) {
   }
 
   async function loadMessages() {
-    const { data } = await applyPairFilter(
+    setLoadError(false)
+    const { data, error } = await applyPairFilter(
       supabase.from('messages').select('*').order('created_at', { ascending: false }).limit(50)
     )
+    if (error) {
+      setLoading(false)
+      setLoadError(true)
+      return
+    }
     const raw = data ? data.reverse() : []
-    setMessages(await decryptBatch(raw))
+    if (data && data.length < 50) setAllLoaded(true)
+    const batch = await Promise.all(raw.map(m => decryptMsgRef.current(m)))
+    setMessages(prev => {
+      const current = new Map(prev.map(m => [m.id, m]))
+      for (const m of batch) {
+        if (!current.has(m.id)) current.set(m.id, m)
+      }
+      return [...current.values()].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+    })
+    markMessagesRead(raw, pid)
     setLoading(false)
     setTimeout(scrollToBottom, 100)
   }
@@ -998,7 +1102,12 @@ export default function Chat({ session, profile, darkMode }) {
       supabase.from('messages').select('*').lt('created_at', oldest)
         .order('created_at', { ascending: false }).limit(50)
     )
-    if (!data || data.length < 50) setAllLoaded(true)
+    if (!data) {
+      setLoadingMore(false)
+      setSendError('Не удалось загрузить историю. Попробуйте ещё раз.')
+      return
+    }
+    if (data.length < 50) setAllLoaded(true)
     if (data && data.length) {
       const decrypted = await decryptBatch(data.reverse())
       setMessages(prev => [...decrypted, ...prev])
@@ -1041,6 +1150,8 @@ export default function Chat({ session, profile, darkMode }) {
       if (document.visibilityState === 'visible') updateLastSeen()
     }, 30000)
     const onFocus = () => updateLastSeen()
+    const reconnect = () => loadMessages()
+    window.addEventListener('online', reconnect)
     const onVisible = () => { if (document.visibilityState === 'visible') updateLastSeen() }
     window.addEventListener('focus', onFocus)
     document.addEventListener('visibilitychange', onVisible)
@@ -1058,7 +1169,7 @@ export default function Chat({ session, profile, darkMode }) {
         })
         // пометить прочитанным — СНАРУЖИ state updater
         if (p.new.user_id !== uid) {
-          supabase.from('messages').update({ read_at: new Date().toISOString() }).eq('id', p.new.id)
+          markMessagesRead([p.new], pid)
         }
         setTimeout(scrollToBottom, 60)
       })
@@ -1077,6 +1188,7 @@ export default function Chat({ session, profile, darkMode }) {
     return () => {
       supabase.removeChannel(channel)
       clearInterval(lastSeenTimer)
+      window.removeEventListener('online', reconnect)
       window.removeEventListener('focus', onFocus)
       document.removeEventListener('visibilitychange', onVisible)
     }
@@ -1090,8 +1202,6 @@ export default function Chat({ session, profile, darkMode }) {
   useEffect(() => {
     if (!partner?.id) return
 
-    // Помечаем уже загруженные сообщения как прочитанные
-    markMessagesRead(messages, partner.id)
 
     const typingChannel = supabase.channel(`typing-${partner.id}`)
       .on('postgres_changes', {
@@ -1105,7 +1215,7 @@ export default function Chat({ session, profile, darkMode }) {
       .subscribe()
 
     // Broadcast канал для typing + записи (без задержки DB)
-    const bcChannel = supabase.channel(`user-activity`)
+    const bcChannel = supabase.channel('activity:' + [uid, partner.id].sort().join(':'))
       .on('broadcast', { event: 'typing' }, ({ payload }) => {
         if (payload.userId === partner.id) setPartnerTyping(!!payload.value)
       })
@@ -1145,67 +1255,60 @@ export default function Chat({ session, profile, darkMode }) {
     }
   }
 
-  async function upload(file, folder) {
-    const ext = file.name?.split('.').pop() || 'webm'
-    const name = `${Date.now()}-${Math.random().toString(36).slice(6)}.${ext}`
-    const { error } = await supabase.storage.from('photos').upload(`${folder}/${name}`, file)
-    if (error) throw error
-    return supabase.storage.from('photos').getPublicUrl(`${folder}/${name}`).data.publicUrl
+  async function saveMessage({ text, file, field = 'photo_url', extra = {}, edit = null }) {
+    if (!roomKey || !pid) throw new Error('Нет ключа переписки')
+    const fields = text ? await messageFields(text, roomKey) : {}
+    if (edit && (!text || file)) throw new Error('Правка доступна только для текста')
+    if (file) {
+      const { ref, meta } = await uploadChatFile(file, uid, pid, roomKey)
+      fields[field] = ref
+      fields.photo_enc_meta = meta
+    }
+    const table = supabase.from('messages')
+    const query = edit
+      ? table.update({ ...fields, edited_at: new Date().toISOString() }).eq('id', edit).eq('user_id', uid)
+      : table.insert({ user_id: uid, ...fields, ...extra })
+    const { data, error } = await query.select().single()
+    if (error || !data) {
+      // Only remove uploads on definite rejections. An interrupted response may have committed.
+      if (file && error?.code?.match(/^(22|23|42)/)) await removeMedia(uid, [fields[field]])
+      throw error || new Error('Изменения не подтверждены')
+    }
+    const local = text ? { ...data, text } : data
+    setMessages(prev => prev.some(m => m.id === local.id)
+      ? prev.map(m => m.id === local.id ? local : m)
+      : [...prev, local])
+    if (!edit) {
+      scrollToBottom()
+      sendPushNotification('💬 ' + (profile?.name || 'Сообщение'), 'Новое сообщение', pid)
+    }
   }
 
   async function handleSend() {
-    if (!newText.trim() && !photoFile) return
+    if (sending || !roomKey || !online || (!newText.trim() && !photoFile)) return
+    if (editingId && photoFile) return setSendError('Во время правки можно изменить только текст. Уберите вложение или отмените правку.')
     clearTimeout(typingTimer.current)
-    supabase.from('typing_status').upsert({ user_id: uid, is_typing: false, updated_at: new Date().toISOString() })
+    sendTyping(false)
     setSending(true)
+    setSendError('')
     try {
-      let photoUrl = null
-      if (photoFile) {
-        photoUrl = await upload(photoFile, 'chat')
-      }
-      if (editingId) {
-        await supabase
-          .from('messages')
-          .update({ text: newText.trim(), edited_at: new Date().toISOString() })
-          .eq('id', editingId)
-        setEditingId(null)
-      } else {
-        const plainText = newText.trim() || null
-        let msgData = { user_id: uid, photo_url: photoUrl }
-        if (replyTo) msgData.reply_to_id = replyTo.id
-
-        if (roomKey && plainText) {
-          // ── Encrypted send ──────────────────────────────────────────────
-          const ciphertext = await encryptMessage(plainText, roomKey)
-          msgData = { ...msgData, ciphertext, is_encrypted: true, text: null }
-        } else {
-          // ── Legacy plaintext send ───────────────────────────────────────
-          msgData.text = plainText
-        }
-
-        const { data: inserted, error: insErr } = await supabase.from('messages').insert(msgData).select().single()
-        if (insErr) throw insErr
-
-        // Optimistic: add to local state immediately (with plaintext for our own display)
-        if (inserted) {
-          const localMsg = roomKey && plainText
-            ? { ...inserted, text: plainText }  // show our own message decrypted
-            : inserted
-          setMessages(prev => prev.find(m => m.id === localMsg.id) ? prev : [...prev, localMsg])
-        }
-
-        setReplyTo(null)
-        scrollToBottom()
-        if (partner?.id) {
-          // Never send plaintext content in push — E2EE-safe generic notification
-          const pushBody = photoUrl && !plainText ? '📷 Фото' : '💬 Новое сообщение'
-          sendPushNotification(`💬 ${profile?.name || 'Сообщение'}`, pushBody, partner.id, uid).catch(() => {})
-        }
-      }
-      setNewText('')
+      await saveMessage({ text: newText.trim(), file: photoFile, edit: editingId,
+        extra: replyTo ? { reply_to_id: replyTo.id } : {} })
+      setReplyTo(null)
+      setEditingId(null)
+      setNewText(editingId ? beforeEdit.current : '')
+      beforeEdit.current = ''
       cancelPhoto()
-    } catch (e) { console.error(e) }
-    setSending(false)
+    } catch {
+      setSendError(editingId ? 'Правка не сохранена. Попробуйте ещё раз.' : 'Отправка не подтверждена. Проверьте чат и повторите.')
+    } finally { setSending(false) }
+  }
+
+  function cancelEdit() {
+    setEditingId(null)
+    setNewText(beforeEdit.current)
+    beforeEdit.current = ''
+    setSendError('')
   }
 
   function handleKeyDown(e) {
@@ -1214,7 +1317,7 @@ export default function Chat({ session, profile, darkMode }) {
       handleSend()
     }
     if (e.key === 'Escape') {
-      if (editingId) setEditingId(null)
+      if (editingId) return cancelEdit()
       if (replyTo) setReplyTo(null)
       setNewText('')
     }
@@ -1240,19 +1343,15 @@ export default function Chat({ session, profile, darkMode }) {
     if (!file) return
     setSending(true)
     try {
-      const url = await upload(file, 'circles')
-      await supabase.from('messages').insert({
-        user_id: uid,
-        video_url: url,
-        is_video_circle: true
-      })
-    } catch (e) { console.error(e) }
+      await saveMessage({ file, field: 'video_url', extra: { is_video_circle: true } })
+    } catch { setSendError('Не удалось отправить видео. Проверьте соединение и размер файла (до 48 МБ).') }
     setSending(false)
     if (videoFileRef.current) videoFileRef.current.value = ''
   }
 
   // ── video circle recording ────────────────────────────────────────────────
   async function startRecord() {
+    if (!roomKey || !online) return setSendError('Для записи дождитесь подключения и обмена ключами.')
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'user', width: 300, height: 300 }, audio: true
@@ -1260,7 +1359,7 @@ export default function Chat({ session, profile, darkMode }) {
       streamRef.current = stream
       // srcObject присваивается в useEffect после setRecording(true)
       const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-        ? 'video/webm;codecs=vp9' : 'video/webm'
+        ? 'video/webm;codecs=vp9' : MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4' : 'video/webm'
       const rec = new MediaRecorder(stream, { mimeType: mime })
       recorderRef.current = rec
       chunksRef.current = []
@@ -1271,19 +1370,13 @@ export default function Chat({ session, profile, darkMode }) {
         streamRef.current = null
         clearInterval(recTimer.current)
         if (cancelledRef.current) { cancelledRef.current = false; setRecording(false); setRecordSeconds(0); return }
-        const blob = new Blob(chunksRef.current, { type: 'video/webm' })
+        const blob = new Blob(chunksRef.current, { type: rec.mimeType || mime })
         if (blob.size < 1000) { setRecording(false); setRecordSeconds(0); return }
-        const file = new File([blob], `circle-${Date.now()}.webm`, { type: 'video/webm' })
+        const file = blob
         setSending(true)
         try {
-          const url = await upload(file, 'circles')
-          const { error: insErr } = await supabase.from('messages').insert({ user_id: uid, video_url: url, is_video_circle: true })
-          if (insErr) throw insErr
-          const { data: latest } = await supabase.from('messages').select('*').eq('user_id', uid).eq('video_url', url).limit(1)
-          if (latest?.[0]) setMessages(prev => prev.find(m => m.id === latest[0].id) ? prev : [...prev, latest[0]])
-          scrollToBottom()
-          if (partner?.id) sendPushNotification(`💬 ${profile?.name || 'Сообщение'}`, '📹 Видео-сообщение', partner.id, uid).catch(() => {})
-        } catch (e) { console.error(e) }
+          await saveMessage({ file, field: 'video_url', extra: { is_video_circle: true } })
+        } catch { setSendError('Не удалось отправить запись. Проверьте соединение.') }
         broadcastRef.current?.send({ type: 'broadcast', event: 'recording', payload: { userId: uid, kind: null } })
         setSending(false)
         setRecording(false)
@@ -1320,6 +1413,7 @@ export default function Chat({ session, profile, darkMode }) {
 
   // ── spec-named voice wrappers ──────────────────────────────────────────────
   async function startVoice() {
+    if (!roomKey || !online) return setSendError('Для записи дождитесь подключения и обмена ключами.')
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       voiceStream.current = stream
@@ -1359,14 +1453,8 @@ export default function Chat({ session, profile, darkMode }) {
         const file = new File([blob], `voice-${Date.now()}.${ext}`, { type: mimeType })
         setSending(true)
         try {
-          const url = await upload(file, 'voices')
-          const { error: insErr } = await supabase.from('messages').insert({ user_id: uid, audio_url: url, is_voice: true, duration: sec })
-          if (insErr) throw insErr
-          const { data: latest } = await supabase.from('messages').select('*').eq('user_id', uid).eq('audio_url', url).limit(1)
-          if (latest?.[0]) setMessages(prev => prev.find(m => m.id === latest[0].id) ? prev : [...prev, latest[0]])
-          scrollToBottom()
-          if (partner?.id) sendPushNotification(`💬 ${profile?.name || 'Сообщение'}`, '🎤 Голосовое сообщение', partner.id, uid).catch(() => {})
-        } catch (e) { console.error('voice send error:', e); alert('Ошибка отправки: ' + e.message) }
+          await saveMessage({ file, field: 'audio_url', extra: { is_voice: true, duration: sec } })
+        } catch { setSendError('Не удалось отправить запись. Проверьте соединение.') }
         broadcastRef.current?.send({ type: 'broadcast', event: 'recording', payload: { userId: uid, kind: null } })
         setSending(false)
         setVoiceRec(false)
@@ -1401,7 +1489,10 @@ export default function Chat({ session, profile, darkMode }) {
   }
 
   async function deleteMsg(id) {
-    await supabase.from('messages').delete().eq('id', id)
+    const result = await deleteWithMedia('messages', id, uid, ['photo_url', 'audio_url', 'video_url'])
+    if (result === 'failed') return setSendError('Не удалось удалить сообщение.')
+    setMessages(prev => prev.filter(m => m.id !== id))
+    if (result === 'retained') setSendError('Сообщение удалено. Старое вложение могло остаться в хранилище.')
   }
 
   async function pinMsg(id) {
@@ -1522,14 +1613,14 @@ export default function Chat({ session, profile, darkMode }) {
               : fmtLastSeen(partnerLastSeen)}
           </div>
         </div>
-        <button onClick={() => setShowSearch(true)} style={{ width: 36, height: 36, borderRadius: '50%',
+        <button aria-label="Поиск и избранное" onClick={() => setShowSearch(true)} style={{ width: 36, height: 36, borderRadius: '50%',
           background: 'rgba(200,51,74,0.09)', border: 'none', cursor: 'pointer',
           display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#C8334A" strokeWidth="2" strokeLinecap="round">
             <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
           </svg>
         </button>
-        <button style={{
+        <button aria-label="Выбрать видео" disabled={!roomKey || sending} onClick={() => videoFileRef.current?.click()} style={{
           background: 'none', border: 'none', cursor: 'pointer', padding: 6,
           display: 'flex', alignItems: 'center', justifyContent: 'center'
         }}>
@@ -1607,6 +1698,7 @@ export default function Chat({ session, profile, darkMode }) {
                 )}
                 {!isMine && !showAv && <div style={{ width: 40 }} />}
                 <Message
+                  roomKeys={roomKeys}
                   msg={msg}
                   isMine={isMine}
                   dark={dark}
@@ -1651,9 +1743,11 @@ export default function Chat({ session, profile, darkMode }) {
 
       <ContextMenu
         menu={ctxMenu}
+        favorite={favorites.includes(ctxMenu?.msgId)}
+        onFavorite={toggleFavorite}
         dark={dark}
         onClose={() => setCtxMenu(null)}
-        onEdit={(id, text) => { setEditingId(id); setNewText(text); setReplyTo(null) }}
+        onEdit={(id, text) => { if (!editingId) beforeEdit.current = newText; setEditingId(id); setNewText(text); setReplyTo(null) }}
         onDelete={deleteMsg}
         onPin={pinMsg}
         onCopy={copyText}
@@ -1665,8 +1759,15 @@ export default function Chat({ session, profile, darkMode }) {
         }}
       />
 
-      {showSearch && <SearchOverlay messages={messages} dark={dark} onClose={() => setShowSearch(false)} />}
+      {showSearch && <SearchOverlay messages={messages} favorites={favorites} loadMore={loadMore} loadingMore={loadingMore} allLoaded={allLoaded} dark={dark} onClose={() => setShowSearch(false)} />}
 
+      <div role="status" style={{ textAlign: 'center', fontSize: 12, color: INK, padding: '6px 12px', background: SURF }}>
+        {!online ? 'Нет сети · отправка приостановлена' : !pid ? 'Добавьте партнёра в настройках' :
+          roomKey ? '🔒 Новые сообщения и вложения шифруются' : cryptoError || 'Обмен ключами…'}
+        {online && cryptoError && <button onClick={refreshKeys} style={{ border: 0, background: 'none', color: ROSE }}>Обновить</button>}
+        {loadError && <div>История не загружена. <button onClick={loadMessages}>Повторить</button></div>}
+        {sendError && <div role="alert">{sendError} <button aria-label="Закрыть" onClick={() => setSendError('')}>×</button></div>}
+      </div>
       {replyTo && (
         <div style={{
           flexShrink: 0, padding: '6px 14px', background: SURF,
@@ -1681,7 +1782,7 @@ export default function Chat({ session, profile, darkMode }) {
               {replyTo.photo_url && !replyTo.text ? 'Фото' : (replyTo.text || '')}
             </div>
           </div>
-          {replyTo.photo_url && (
+          {replyTo.photo_url && !isPrivate(replyTo.photo_url) && (
             <img src={replyTo.photo_url} style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }} />
           )}
           <button onClick={() => setReplyTo(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: MUTED, fontSize: 20, lineHeight: 1, padding: '2px 6px' }}>×</button>
@@ -1698,7 +1799,7 @@ export default function Chat({ session, profile, darkMode }) {
             <path d="M18.5 2.5a2.1 2.1 0 013 3L12 15l-4 1 1-4z"/>
           </svg>
           <span style={{ flex: 1, fontSize: 12, color: ROSE, fontWeight: 500 }}>Редактирование сообщения</span>
-          <button onClick={() => { setEditingId(null); setNewText('') }} style={{ background: 'none', border: 'none', cursor: 'pointer', color: MUTED, fontSize: 18, lineHeight: 1, padding: '2px 6px' }}>×</button>
+          <button onClick={cancelEdit} style={{ background: 'none', border: 'none', cursor: 'pointer', color: MUTED, fontSize: 18, lineHeight: 1, padding: '2px 6px' }}>×</button>
         </div>
       )}
 
@@ -1822,6 +1923,7 @@ export default function Chat({ session, profile, darkMode }) {
           padding: '0 14px', display: 'flex', alignItems: 'flex-end'
         }}>
           <textarea
+            readOnly={sending}
             value={newText}
             onChange={handleTextChange}
             onKeyDown={handleKeyDown}
@@ -1860,12 +1962,13 @@ export default function Chat({ session, profile, darkMode }) {
         {(newText.trim() || photoFile) && (
           <button
             onClick={handleSend}
-            disabled={sending}
+            aria-label="Отправить"
+            disabled={sending || !roomKey || !online}
             style={{
               width: 36, height: 36, borderRadius: '50%', border: 'none',
               background: GRAD, cursor: 'pointer', flexShrink: 0,
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              opacity: sending ? 0.6 : 1
+              opacity: sending || !roomKey || !online ? 0.5 : 1
             }}
           >
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="white" strokeWidth="2.5">

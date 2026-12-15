@@ -1,40 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 
-/* eslint-disable no-misleading-character-class */
-const EMOJI_RE = /[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{FE00}-\u{FE0F}\u{1F000}-\u{1FAFF}]/gu
-/* eslint-enable no-misleading-character-class */
-const WE_RE    = /\b(мы|нас|нам|наш|наша|наше|наши|нашу|нашего|нашей|нашим|нашими)\b/gi
-
-function calcWarmth(messages) {
-  if (!messages || messages.length === 0) return { index: 0.5, details: {} }
-  const texts = messages.map(m => m.text ?? '')
-  const avgLength = texts.reduce((s, t) => s + t.length, 0) / texts.length
-  const withEmoji = texts.filter(t => { EMOJI_RE.lastIndex = 0; return EMOJI_RE.test(t) }).length
-  const emojiDens = withEmoji / texts.length
-  const withWe    = texts.filter(t => { WE_RE.lastIndex = 0; return WE_RE.test(t) }).length
-  const weRatio   = withWe / texts.length
-  // Messages must be sorted ascending by created_at for correct RT calculation
-  let totalRT = 0, rtSamples = 0
-  for (let i = 1; i < messages.length; i++) {
-    if (messages[i].user_id !== messages[i - 1].user_id) {
-      // diff: time between consecutive messages from different users
-      const diff = (new Date(messages[i].created_at) - new Date(messages[i - 1].created_at)) / 1000
-      if (diff > 0 && diff < 86400) { totalRT += diff; rtSamples++ }
-    }
-  }
-  const avgRT = rtSamples > 0 ? Math.round(totalRT / rtSamples) : 0
-  const index = +Math.min(1, Math.max(0,
-    Math.min(avgLength / 80, 1) * 0.25 +
-    Math.min(emojiDens, 1) * 0.30 +
-    Math.min(weRatio * 4, 1) * 0.25 +
-    (avgRT > 0 ? Math.max(0, 1 - avgRT / 1800) * 0.20 : 0.10)
-  )).toFixed(3)
-  return { index, details: { avgLength: Math.round(avgLength), emojiDens, weRatio, avgRT } }
-}
+import { calcWarmth } from '../lib/warmth'
+import { useCrypto } from '../hooks/useCrypto'
+import { isMessageEncrypted, safeDecryptWithKeys } from '../lib/crypto'
 
 function warmthLevel(idx) {
-  if (idx < 0.35) return { label: 'Внимание',   color: '#E8556A', colorDark: '#FF6B80', track: '#E8556A' }
+  if (idx < 0.35) return { label: 'Сдержанно',   color: '#E8556A', colorDark: '#FF6B80', track: '#E8556A' }
   if (idx < 0.65) return { label: 'Нейтрально', color: '#C8A84B', colorDark: '#FFD166', track: '#C8A84B' }
   return               { label: 'Тепло',        color: '#4CAF50', colorDark: '#66BB6A', track: '#4CAF50' }
 }
@@ -159,36 +131,45 @@ export default function WarmthBarometer({ session, profile, darkMode }) {
   const [loading,  setLoading]  = useState(true)
   const prevRef = useRef(null)
 
+  const { roomKeys, isReady } = useCrypto(session, profile)
+  const [unavailable, setUnavailable] = useState('')
+  const generation = useRef(0)
   const compute = useCallback(async () => {
+    const id = ++generation.current
     if (!userId || !partnerId) { setLoading(false); return }
-    const today = new Date().toISOString().slice(0, 10)
-    const { data: metric } = await supabase.from('warmth_metrics').select('*')
-      .eq('user_id', userId).eq('date', today).maybeSingle()
-
-    if (metric) {
-      if (prevRef.current !== null && prevRef.current !== metric.warmth_index) setPrev(prevRef.current)
-      prevRef.current = metric.warmth_index
-      setWarmth({ index: metric.warmth_index, details: { avgLength: metric.avg_length, emojiDens: metric.emoji_density, weRatio: metric.we_ratio, avgRT: metric.avg_response_time } })
-      setLoading(false); return
+    if (!isReady) return
+    const { data: rows, error } = await supabase.from('messages')
+      .select('user_id,text,ciphertext,is_encrypted,created_at')
+      .in('user_id', [userId, partnerId]).order('created_at', { ascending: false }).limit(50)
+    const messages = await Promise.all((rows || []).map(async row => {
+      if (!isMessageEncrypted(row)) return row
+      const { text } = await safeDecryptWithKeys(row.ciphertext, roomKeys)
+      return { ...row, text }
+    }))
+    if (id !== generation.current) return
+    const result = calcWarmth(messages)
+    if (error || !result) {
+      setUnavailable(error ? 'Не удалось загрузить сообщения.' : 'Нужны хотя бы три доступных текстовых сообщения от вас обоих. Если ключа нет, восстановите его в настройках.')
+    } else {
+      setUnavailable('')
+      if (prevRef.current !== null && prevRef.current !== result.index) setPrev(prevRef.current)
+      prevRef.current = result.index
+      setWarmth(result)
     }
-
-    // ascending order required for correct response-time calculation in calcWarmth
-    const { data: msgs } = await supabase.from('messages').select('user_id, text, created_at')
-      .or(`user_id.eq.${userId},user_id.eq.${partnerId}`)
-      .order('created_at', { ascending: true }).limit(50)
-    if (msgs && msgs.length >= 3) setWarmth(calcWarmth(msgs))
-    else if (msgs) setLoading(false)
     setLoading(false)
-  }, [userId, partnerId])
-
-  useEffect(() => { compute() }, [compute])
+  }, [userId, partnerId, isReady, roomKeys])
 
   useEffect(() => {
+    compute()
     if (!userId || !partnerId) return
+    let timer
     const ch = supabase.channel('warmth-rt')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, () => setTimeout(compute, 500))
-      .subscribe()
-    return () => supabase.removeChannel(ch)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => {
+        clearTimeout(timer)
+        timer = setTimeout(compute, 500)
+      }).subscribe()
+    const cleanup = () => { generation.current += 1 }
+    return () => { clearTimeout(timer); cleanup(); supabase.removeChannel(ch) }
   }, [userId, partnerId, compute])
 
   const level = warmthLevel(warmth.index)
@@ -198,13 +179,13 @@ export default function WarmthBarometer({ session, profile, darkMode }) {
     const d = warmth.details
     if (!d || Object.keys(d).length === 0) return []
     const hints = []
-    if (d.avgLength < 20) hints.push({ text: 'Ответы стали короче', bad: true })
-    if (d.emojiDens < 0.1) hints.push({ text: 'Эмодзи почти исчезли', bad: true })
+    if (d.avgLength < 20) hints.push({ text: 'Короткие ответы', bad: true })
+    if (d.emojiDens < 0.1) hints.push({ text: 'Мало эмодзи', bad: true })
     if (d.avgRT > 1800) hints.push({ text: `Долгие паузы — ${fmtTime(d.avgRT)} в среднем`, bad: true })
     if (d.weRatio < 0.05) hints.push({ text: 'Редко говорите «мы»', bad: true })
     if (d.avgLength > 80) hints.push({ text: 'Сообщения длинные и содержательные', bad: false })
     if (d.emojiDens > 0.4) hints.push({ text: 'Много эмодзи — хороший знак', bad: false })
-    if (d.avgRT < 120) hints.push({ text: 'Отвечаете очень быстро', bad: false })
+    if (d.avgRT > 0 && d.avgRT < 120) hints.push({ text: 'Отвечаете очень быстро', bad: false })
     return hints
   }
 
@@ -394,6 +375,12 @@ export default function WarmthBarometer({ session, profile, darkMode }) {
           <div className="wb-empty-title">Партнёр не подключён</div>
           <div className="wb-empty-text">Добавьте партнёра в настройках — тогда появится барометр общения.</div>
         </div>
+      ) : unavailable ? (
+        <div className="wb-empty">
+          <div className="wb-empty-title">Пока мало данных</div>
+          <div className="wb-empty-text">{unavailable}</div>
+          <button onClick={compute}>Обновить</button>
+        </div>
       ) : (
         <>
           {/* Hero */}
@@ -404,7 +391,7 @@ export default function WarmthBarometer({ session, profile, darkMode }) {
               <svg viewBox="0 0 8 8" width="8" height="8" fill="rgba(255,255,255,0.7)"><circle cx="4" cy="4" r="4" /></svg>
               Барометр теплоты
             </div>
-            <div className="wb-hero-label">Сейчас в отношениях</div>
+            <div className="wb-hero-label">Стиль переписки · сообщений в расчёте {warmth.count}</div>
             <div className="wb-hero-level" style={{ color: level.colorDark ?? level.color }}>
               <LevelIcon />
               {level.label}
@@ -423,6 +410,7 @@ export default function WarmthBarometer({ session, profile, darkMode }) {
           </div>
 
           <div className="wb-body">
+            <p style={{ fontSize: 13, lineHeight: 1.5 }}>Расчёт на устройстве по последним 50 сообщениям. Фото и недоступные тексты пропускаются. Показатель описывает переписку и не оценивает ваши чувства.</p>
             {/* Stats grid */}
             {warmth.details && Object.keys(warmth.details).length > 0 && (
               <>

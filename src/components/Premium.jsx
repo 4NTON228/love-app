@@ -45,11 +45,12 @@ const PLANS = [
   { id: 'premium_yearly', label: 'Год',    price: '2 490', suffix: '₽', per: '207 ₽ в месяц', badge: 'Выгода 30%',  saving: 'Экономия 1 098 ₽' },
 ]
 
-export default function Premium({ session }) {
+export default function Premium() {
   const [plan, setPlan] = useState('premium_yearly')
   const [loadingPay, setLoadingPay] = useState(false)
   const [error, setError] = useState(null)
-  const { isPremium, expiresAt } = useSubscription(session)
+  const { isPremium, subscription, loading, unavailable, refresh, pending } = useSubscription()
+  const expiresAt = subscription?.expires_at
 
   async function handleSubscribe() {
     setLoadingPay(true)
@@ -61,7 +62,7 @@ export default function Premium({ session }) {
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${s?.access_token}` },
-          body: JSON.stringify({ plan, returnUrl: window.location.origin + '/?tab=premium&payment=success' }),
+          body: JSON.stringify({ plan }),
         }
       )
       const data = await res.json()
@@ -256,7 +257,13 @@ export default function Premium({ session }) {
       </div>
 
       {/* Plans + CTA */}
-      {!isPremium && (
+      {(loading || unavailable || pending) && !isPremium && (
+        <div className="pm-section" role="status">
+          {unavailable ? 'Не удалось проверить подписку.' : pending ? 'Ждём подтверждения платежа. Повторно платить не нужно.' : 'Проверяем подписку…'}
+          {!loading && <button className="pm-btn" onClick={refresh}>Проверить ещё раз</button>}
+        </div>
+      )}
+      {!loading && !unavailable && !pending && !isPremium && (
         <>
           <div className="pm-divider"><span className="pm-divider-text">Выберите план</span></div>
 
@@ -282,7 +289,7 @@ export default function Premium({ session }) {
 
           <p className="pm-note">
             Безопасная оплата · Карты, SberPay, СБП, ЮMoney<br/>
-            Отменить подписку можно в любой момент
+            Разовый платёж без автопродления
           </p>
         </>
       )}

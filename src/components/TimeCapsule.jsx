@@ -1,3 +1,5 @@
+import { useCrypto } from '../hooks/useCrypto'
+import { encryptMessage, safeDecryptWithKeys } from '../lib/crypto'
 import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 
@@ -65,6 +67,7 @@ export default function TimeCapsule({ session, profile, darkMode }) {
   const userId    = session?.user?.id
   const partnerId = profile?.partner_id
 
+  const { roomKey, roomKeys, cryptoError } = useCrypto(session, profile)
   const [capsules,     setCapsules]     = useState([])
   const [loading,      setLoading]      = useState(true)
   const [view,         setView]         = useState('list')
@@ -81,34 +84,43 @@ export default function TimeCapsule({ session, profile, darkMode }) {
     setLoading(true)
     const { data } = await supabase.from('time_capsules').select('*')
       .eq('user_id', userId).order('created_at', { ascending: false })
-    setCapsules(data ?? [])
+    setCapsules(await Promise.all((data || []).map(async cap => {
+      if (!cap.message?.startsWith('love:v1:')) return cap
+      const { text } = await safeDecryptWithKeys(cap.message.slice(8), roomKeys)
+      return { ...cap, message: text?.replace(/^💌 Капсула времени\n/, '') || 'Нет ключа для этой капсулы' }
+    })))
     setLoading(false)
-  }, [userId])
+  }, [userId, roomKeys])
 
   useEffect(() => { loadCapsules() }, [loadCapsules])
 
   async function saveCapsule() {
     if (!message.trim() || !userId || !partnerId) return
-    if (triggerType === 'date' && !triggerDate) return
+    if (triggerType === 'date' && (!triggerDate || Date.parse(triggerDate) <= Date.now())) {
+      return setSaveError('Выберите время в будущем.')
+    }
     if (triggerType === 'days' && (!triggerDays || +triggerDays < 1)) return
+    if (!roomKey || saving) return
     setSaving(true)
     setSaveError(null)
-    const { error } = await supabase.from('time_capsules').insert({
-      user_id: userId, partner_id: partnerId, message: message.trim(),
-      trigger_type: triggerType,
-      trigger_date: triggerType === 'date' ? new Date(triggerDate).toISOString() : null,
-      trigger_days: triggerType === 'days' ? +triggerDays : null,
-    })
-    if (!error) {
+    try {
+      const sealed = await encryptMessage('💌 Капсула времени\n' + message.trim(), roomKey)
+      const { error } = await supabase.from('time_capsules').insert({
+        user_id: userId, partner_id: partnerId, message: 'love:v1:' + sealed,
+        trigger_type: triggerType,
+        trigger_date: triggerType === 'date' ? new Date(triggerDate).toISOString() : null,
+        trigger_days: triggerType === 'days' ? +triggerDays : null,
+      })
+      if (error) throw error
       setMessage(''); setTriggerDate(''); setTriggerDays(''); setView('list'); await loadCapsules()
-    } else {
+    } catch {
       setSaveError('Не удалось сохранить капсулу. Попробуйте ещё раз.')
-    }
-    setSaving(false)
+    } finally { setSaving(false) }
   }
 
   async function deleteCapsule(id) {
-    await supabase.from('time_capsules').delete().eq('id', id).eq('user_id', userId)
+    const { error } = await supabase.from('time_capsules').delete().eq('id', id).eq('user_id', userId).select('id').single()
+    if (error) return alert('Не удалось удалить капсулу.')
     setDeleteId(null)
     setCapsules(prev => prev.filter(c => c.id !== id))
   }
@@ -521,7 +533,7 @@ export default function TimeCapsule({ session, profile, darkMode }) {
               <div className="tc-form-section-label">Дата отправки</div>
               <input type="datetime-local" className="tc-input"
                 value={triggerDate} onChange={e => setTriggerDate(e.target.value)}
-                min={new Date().toISOString().slice(0, 16)} />
+                min={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)} />
             </div>
           )}
           {triggerType === 'days' && (
@@ -537,6 +549,7 @@ export default function TimeCapsule({ session, profile, darkMode }) {
             </div>
           )}
 
+          {cryptoError && <p role="status">{cryptoError}</p>}
           {saveError && (
             <div className="tc-save-error">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#C8334A" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -549,7 +562,7 @@ export default function TimeCapsule({ session, profile, darkMode }) {
           <button
             className="tc-save-btn"
             onClick={saveCapsule}
-            disabled={saving || !message.trim() || !partnerId ||
+            disabled={saving || !roomKey || !message.trim() || !partnerId ||
               (triggerType === 'date' && !triggerDate) ||
               (triggerType === 'days' && (!triggerDays || +triggerDays < 1))}
           >

@@ -1,3 +1,5 @@
+import { usePhotos } from '../hooks/useMedia'
+import { uploadPhoto, deleteWithMedia, removeMedia } from '../lib/mediaUtils'
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../lib/supabase'
@@ -62,8 +64,10 @@ export default function Calendar({ session, profile }) {
   const uid = session?.user?.id
   const pid = profile?.partner_id
 
-  const [events, setEvents] = useState([])
-  const [photos, setPhotos] = useState([])
+  const [eventRows, setEvents] = useState([])
+  const events = usePhotos(eventRows)
+  const [photoRows, setPhotos] = useState([])
+  const photos = usePhotos(photoRows)
   const [plans, setPlans] = useState([])
   const [moods, setMoods] = useState([])
   const [special, setSpecial] = useState({ partnerName: '', partnerBday: null, coupleStart: null, nextMeeting: null })
@@ -213,13 +217,6 @@ export default function Calendar({ session, profile }) {
     })
   }
 
-  async function uploadPhoto(file) {
-    const ext = file.name.split('.').pop()
-    const path = `calendar/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
-    const { error } = await supabase.storage.from('photos').upload(path, file)
-    if (error) throw error
-    return supabase.storage.from('photos').getPublicUrl(path).data.publicUrl
-  }
   function handlePhotoSelect(e) {
     const f = e.target.files[0]
     if (!f) return
@@ -235,23 +232,28 @@ export default function Calendar({ session, profile }) {
     setSaving(true)
     try {
       let photoUrl = null
-      if (photo) photoUrl = await uploadPhoto(photo)
+      if (photo) photoUrl = await uploadPhoto(photo, uid, pid)
       const { error } = await supabase.from('calendar_events').insert({
         user_id: session.user.id, title, description, event_date: eventDate, emoji, photo_url: photoUrl,
       })
-      if (!error) {
+      if (error) {
+        await removeMedia(uid, [photoUrl])
+        throw error
+      } else {
         setTitle(''); setDescription(''); setEventDate(''); setEmoji('❤️'); setPhoto(null); setPhotoPreview(null)
         setShowModal(false); load()
         if (profile?.partner_id) {
           sendPushNotification(`📅 ${profile?.name || 'Партнёр'} · Новое событие`, `${emoji || '📅'} ${title}`, profile.partner_id, session.user.id).catch(() => {})
         }
       }
-    } catch (err) { console.error(err) }
+    } catch { alert('Не удалось сохранить событие. Проверьте соединение и формат фото.') }
     setSaving(false)
   }
   async function deleteEvent(id) {
     if (!confirm('Удалить это событие?')) return
-    await supabase.from('calendar_events').delete().eq('id', id)
+    const result = await deleteWithMedia('calendar_events', id, uid, ['photo_url'])
+    if (result === 'failed') return alert('Не удалось удалить событие')
+    if (result === 'retained') alert('Событие удалено. Фото могло остаться в хранилище.')
     load()
   }
 

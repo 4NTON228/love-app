@@ -68,6 +68,7 @@ export default function App() {
     return params.get('tab') || 'home'
   })
   const [profile, setProfile] = useState(null)
+  const [profileError, setProfileError] = useState(false)
   // Тёмная тема по умолчанию (единый стиль), если пользователь явно не выбрал светлую
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('appDarkMode') !== 'false')
 
@@ -119,7 +120,9 @@ export default function App() {
   }, [])
 
   async function loadProfile(userId) {
-    const { data } = await supabase.from('profiles').select('*').eq('id', userId).single()
+    const { data, error } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle()
+    setProfileError(Boolean(error))
+    if (error) return
     setProfile(data)
 
     // Принимаем pending invite для уже прошедших онбординг пользователей.
@@ -141,7 +144,7 @@ export default function App() {
       }
     }
 
-    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && localStorage.getItem('love.push.' + userId) !== 'off') {
       subscribeToPush(userId)
     }
   }
@@ -235,6 +238,14 @@ export default function App() {
     return <Auth />
   }
 
+  if (profileError && profile?.id !== session.user.id) {
+    return <div role="alert" style={{ margin: '20vh auto', maxWidth: 350, padding: 24, textAlign: 'center', color: 'var(--text)' }}>
+      <h2>Профиль пока недоступен</h2>
+      <p>Проверьте соединение и попробуйте ещё раз.</p>
+      <button onClick={reloadProfile} style={{ border: 0, borderRadius: 22, padding: '12px 24px', background: '#b22b50', color: 'white' }}>Обновить</button>
+    </div>
+  }
+
   // Проверяем localStorage-fallback (работает если миграция ещё не запущена)
   const onboardingDoneLocally = !!localStorage.getItem(`ob_done_${session?.user?.id}`)
 
@@ -261,7 +272,7 @@ export default function App() {
       case 'home':
         return <Home session={session} profile={profile} darkMode={darkMode} onNavigate={setActiveTab} />
       case 'chat':
-        return <Chat session={session} profile={profile} darkMode={darkMode} />
+        return <Chat key={[session.user.id, profile?.partner_id].join('/')} session={session} profile={profile} darkMode={darkMode} />
       case 'calendar':
         return <Calendar session={session} profile={profile} />
       case 'moments':

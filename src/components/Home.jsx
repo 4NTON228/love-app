@@ -453,7 +453,11 @@ export default function Home({ session, profile, onNavigate }) {
   const [saving,         setSaving]         = useState(false)
   const [showPartnerModal, setShowPartnerModal] = useState(false)
   const [showWave,       setShowWave]       = useState(false)
-  const [thinkingSent,   setThinkingSent]   = useState(false)
+  const [thinkingSent,   setThinkingSent]   = useState(null)
+  const [together, setTogether] = useState(false)
+  const togetherTimer = useRef(null)
+  const sentAt = useRef(0)
+  const receivedAt = useRef(0)
   const [showStory,      setShowStory]      = useState(false)
   const [myMood,         setMyMood]         = useState(null)
   const [streak,         setStreak]         = useState(0)
@@ -515,33 +519,55 @@ export default function Home({ session, profile, onNavigate }) {
     waveTimerRef.current = setTimeout(() => setShowWave(false), 3200)
   }, [])
 
+  const syncBeat = useCallback(() => {
+    if (Math.abs(sentAt.current - receivedAt.current) > 4000) return
+    setTogether(true)
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      navigator.vibrate?.([45, 80, 60, 400, 45, 80, 60])
+    }
+    clearTimeout(togetherTimer.current)
+    togetherTimer.current = setTimeout(() => setTogether(false), 3500)
+  }, [])
+
   useEffect(() => {
     if (!thinkKey) return
     const ch = supabase.channel(thinkKey, { config: { broadcast: { self: false } } })
-    ch.on('broadcast', { event: 'heart' }, () => playWave())
+    ch.on('broadcast', { event: 'heart' }, ({ payload }) => {
+      if (payload?.from !== profile?.partner_id) return
+      receivedAt.current = Date.now()
+      playWave()
+      syncBeat()
+      if (payload.kind === 'hug') toast.info('Тебя обнимают 🫂')
+    })
     ch.subscribe()
     thinkChannelRef.current = ch
     return () => {
       supabase.removeChannel(ch)
       thinkChannelRef.current = null
+      clearTimeout(togetherTimer.current)
       if (waveTimerRef.current) clearTimeout(waveTimerRef.current)
     }
-  }, [thinkKey, playWave])
+  }, [thinkKey, playWave, profile?.partner_id, syncBeat])
 
-  const sendThinking = useCallback(() => {
+  const sendThinking = useCallback(async kind => {
     if (!hasPartner || thinkingSent) return
+    if (!navigator.onLine) return toast.error('Нет сети. Попробуйте ещё раз после подключения.')
+    sentAt.current = Date.now()
+    const hug = kind === 'hug'
     playWave()
-    setThinkingSent(true)
-    setTimeout(() => setThinkingSent(false), 4000)
-    thinkChannelRef.current?.send({ type: 'broadcast', event: 'heart', payload: { from: session?.user?.id } })
-    sendPushNotification(
-      `${myName} 💗`,
-      'думает о тебе',
-      profile.partner_id,
-      session.user.id
-    ).catch(() => {})
-    toast.success('Сердечко отправлено 💗')
-  }, [hasPartner, thinkingSent, playWave, session?.user?.id, profile?.partner_id, myName])
+    syncBeat()
+    setThinkingSent(kind)
+    setTimeout(() => setThinkingSent(null), 4000)
+    const result = await Promise.allSettled([
+      thinkChannelRef.current?.send({ type: 'broadcast', event: 'heart',
+        payload: { from: session.user.id, kind } }),
+      sendPushNotification(myName + (hug ? ' 🫂' : ' 💗'), hug ? 'крепко обнимает тебя' : 'думает о тебе', profile.partner_id),
+    ])
+    if (!result.some(r => r.status === 'fulfilled' && (r.value === 'ok' || r.value === true))) {
+      setThinkingSent(null)
+      toast.error('Не удалось отправить. Попробуйте позже.')
+    }
+  }, [hasPartner, thinkingSent, playWave, syncBeat, session.user.id, profile?.partner_id, myName])
 
   /* ── My mood from profile ── */
   useEffect(() => { setMyMood(profile?.mood || null) }, [profile?.mood])
@@ -902,15 +928,20 @@ export default function Home({ session, profile, onNavigate }) {
             />
 
             {hasPartner && (
-              <button
-                type="button"
-                className={`thinking-btn${thinkingSent ? ' sent' : ''}`}
-                onClick={sendThinking}
-                disabled={thinkingSent}
-              >
-                <span className="thinking-btn-heart">♥</span>
-                {thinkingSent ? 'Отправлено' : 'Думаю о тебе'}
-              </button>
+              <div className="pair-gestures">
+                <button type="button" className="thinking-btn" onClick={() => sendThinking('heart')} disabled={!!thinkingSent}>
+                  <span className="thinking-btn-heart">♥</span>
+                  {thinkingSent === 'heart' ? 'Отправлено' : 'Думаю о тебе'}
+                </button>
+                <button type="button" className="thinking-btn hug-btn" onClick={() => sendThinking('hug')} disabled={!!thinkingSent}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M12 14S5 10 5 6a4 4 0 0 1 7-2 4 4 0 0 1 7 2c0 4-7 8-7 8Z"/>
+                    <path d="M2 12v4l6 5h8l6-5v-4M2 13l6 3.5h8l6-3.5"/>
+                  </svg>
+                  {thinkingSent === 'hug' ? 'Отправлено' : 'Обнять'}
+                </button>
+                <span className="gesture-hint" role="status">{together ? '♥ Вы в одном ритме ♥' : 'Нажмите одновременно, чтобы поймать общий ритм'}</span>
+              </div>
             )}
           </div>
         </section>
@@ -922,7 +953,7 @@ export default function Home({ session, profile, onNavigate }) {
             <span className="story-card-spark">✨</span>
             <span className="story-card-text">
               <span className="story-card-title">Наша история</span>
-              <span className="story-card-sub">Кино про вас двоих — нажми ▸</span>
+              <span className="story-card-sub">Ваши фотографии и памятные даты</span>
             </span>
             <span className="story-card-play">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="#fff"><polygon points="6 4 20 12 6 20 6 4"/></svg>
@@ -941,7 +972,7 @@ export default function Home({ session, profile, onNavigate }) {
             delay={0.08}
           />
           <QuickAction
-            badge="Быстрый переход"
+            badge="Диалог"
             title="Чат"
             subtitle="Открыть ваш диалог прямо сейчас."
             icon={CHAT_ICON}
@@ -1066,6 +1097,7 @@ export default function Home({ session, profile, onNavigate }) {
       )}
 
       {showWave && <HeartWave />}
+      {together && createPortal(<div className="pair-pulse" aria-hidden="true"><span>♥</span></div>, document.body)}
       {showConfetti && <Confetti />}
       {showStory && (
         <LoveStory

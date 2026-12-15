@@ -42,7 +42,7 @@ export default function Paywall({ onClose, session: _session }) {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${s?.access_token}`,
           },
-          body: JSON.stringify({ plan, returnUrl: window.location.origin }),
+          body: JSON.stringify({ plan }),
         }
       )
       const data = await res.json()

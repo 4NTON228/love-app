@@ -4,7 +4,6 @@
 // Режимы работы:
 //   1. Cron (раз в 6 часов): тело { type: 'cron' }
 //      — генерирует вопрос дня Зеркала в 20:00
-//      — рассчитывает метрики теплоты
 //      — проверяет триггеры капсул времени
 //      — находит незавершённые диалоги
 //   2. AI-прокси: тело { messages: [{role, content}], model?, ... }
@@ -14,60 +13,13 @@
 // ══════════════════════════════════════════════════════════════
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import webpush       from 'https://esm.sh/web-push@3.6.7'
+import { pushToUser, isScheduledRequest } from '../_shared/push.ts'
 
 // ── Заголовки CORS ────────────────────────────────────────────
 const cors = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Content-Type': 'application/json',
-}
-
-// ── VAPID-ключи (те же что в send-notification) ───────────────
-const VAPID_PUBLIC  = 'BJZU7YGUVM4c0w-tCFGqOdUXqzOTQoYXMOKrn_EHDBUV_eKx9tQtzXf7rgfmLkAhkfh45bEmtGuis8b8m5-BHVs'
-const VAPID_PRIVATE = 'Drbxv8iXT2ryLjkGGhhyy3-_2NZTJ31AARv1F7zaCVE'
-const VAPID_SUBJECT = 'mailto:admin@example.com'
-
-webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC, VAPID_PRIVATE)
-
-// ── Отправка web-push уведомления конкретному пользователю ────
-// Берём подписки из таблицы push_subscriptions (как в send-notification).
-// Если подписок нет — тихо игнорируем, не бросаем ошибку.
-async function pushToUser(
-  supabase: ReturnType<typeof createClient>,
-  userId: string,
-  title: string,
-  body: string,
-) {
-  const { data: subs } = await supabase
-    .from('push_subscriptions')
-    .select('subscription')
-    .eq('user_id', userId)
-
-  if (!subs || subs.length === 0) return 0
-
-  const payload = JSON.stringify({ title, body })
-  const results = await Promise.allSettled(
-    subs.map((row: { subscription: PushSubscriptionJSON }) =>
-      webpush.sendNotification(row.subscription, payload),
-    ),
-  )
-
-  // Удаляем протухшие подписки (410 Gone)
-  const expired = results
-    .map((r, i) => ({ r, sub: subs[i].subscription }))
-    .filter(({ r }) => r.status === 'rejected' && (r as PromiseRejectedResult).reason?.statusCode === 410)
-
-  if (expired.length > 0) {
-    const endpoints = expired.map(({ sub }) => (sub as { endpoint: string }).endpoint)
-    await supabase
-      .from('push_subscriptions')
-      .delete()
-      .in('endpoint', endpoints)
-      .eq('user_id', userId)
-  }
-
-  return results.filter(r => r.status === 'fulfilled').length
 }
 
 // ── Банк вопросов для Зеркала (30 вопросов) ──────────────────
@@ -104,14 +56,6 @@ const MIRROR_QUESTIONS: string[] = [
   'Что ты хочешь, чтобы партнёр понял о твоих мечтах?',
 ]
 
-// ── Эмодзи-паттерн для подсчёта плотности ──────────────────
-const EMOJI_REGEX =
-  /[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{FE00}-\u{FE0F}\u{1F000}-\u{1FAFF}]/gu
-
-// ── «Мы»-слова (русский язык) ────────────────────────────────
-const WE_WORDS = /\b(мы|нас|нам|наш|наша|наше|наши|нашу|нашего|нашей|нашим|нашими)\b/gi
-
-// ══════════════════════════════════════════════════════════════
 // Главный обработчик
 // ══════════════════════════════════════════════════════════════
 Deno.serve(async (req: Request) => {
@@ -123,17 +67,21 @@ Deno.serve(async (req: Request) => {
   try {
     const body = await req.json().catch(() => ({}))
 
-    // ── Режим 1: OpenAI-совместимый прокси (к Grok или другому AI) ──
-    if (body.messages && Array.isArray(body.messages)) {
-      return handleAIProxy(body)
-    }
-
-    // ── Режим 2: Задачи обслуживания (cron или ручной вызов) ──
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     )
-
+    if (Array.isArray(body.messages)) {
+      const token = req.headers.get('Authorization')?.match(/^Bearer (.+)$/i)?.[1]
+      if (!token || !(await supabase.auth.getUser(token)).data.user) {
+        return new Response('Unauthorized', { status: 401, headers: cors })
+      }
+      if (!body.messages.length || body.messages.length > 40 || JSON.stringify(body.messages).length > 32000) {
+        return new Response('Invalid message length', { status: 400, headers: cors })
+      }
+      return await handleAIProxy(body)
+    }
+    if (!isScheduledRequest(req)) return new Response('Unauthorized', { status: 401, headers: cors })
     const taskType = body.type ?? 'cron'
     const results: Record<string, unknown> = {}
 
@@ -141,7 +89,7 @@ Deno.serve(async (req: Request) => {
       results.mirror = await generateDailyMirrorQuestions(supabase)
     }
     if (taskType === 'cron' || taskType === 'metrics') {
-      results.metrics = await updateWarmthMetrics(supabase)
+      results.metrics = { computed: 'on-device' }
     }
     if (taskType === 'cron' || taskType === 'capsules') {
       results.capsules = await checkTimeCapsules(supabase)
@@ -221,123 +169,6 @@ async function generateDailyMirrorQuestions(supabase: ReturnType<typeof createCl
 }
 
 // ══════════════════════════════════════════════════════════════
-// 2. Расчёт метрик теплоты
-//    По последним 20 сообщениям каждой пары.
-// ══════════════════════════════════════════════════════════════
-async function updateWarmthMetrics(supabase: ReturnType<typeof createClient>) {
-  const today = new Date().toISOString().slice(0, 10)
-
-  // Загружаем пары (уникальные)
-  const { data: profiles } = await supabase
-    .from('profiles')
-    .select('id, partner_id')
-    .not('partner_id', 'is', null)
-
-  let updated = 0
-  const seenPairs = new Set<string>()
-
-  for (const p of profiles ?? []) {
-    const pairKey = [p.id, p.partner_id].sort().join(':')
-    if (seenPairs.has(pairKey)) continue
-    seenPairs.add(pairKey)
-
-    // Последние 20 сообщений пары
-    const { data: msgs } = await supabase
-      .from('messages')
-      .select('user_id, text, created_at')
-      .or(`user_id.eq.${p.id},user_id.eq.${p.partner_id}`)
-      .order('created_at', { ascending: false })
-      .limit(20)
-
-    if (!msgs || msgs.length < 2) continue
-
-    const metrics = calcWarmthMetrics(msgs, p.id, p.partner_id)
-
-    // Upsert метрик для обоих участников пары
-    for (const [userId, partnerId] of [
-      [p.id, p.partner_id],
-      [p.partner_id, p.id],
-    ]) {
-      const userMsgs = msgs.filter((m) => m.user_id === userId)
-      const userMetrics = calcWarmthMetrics(userMsgs.length > 0 ? userMsgs : msgs, userId, partnerId)
-
-      await supabase.from('warmth_metrics').upsert(
-        {
-          user_id: userId,
-          partner_id: partnerId,
-          date: today,
-          warmth_index: userMetrics.warmthIndex,
-          avg_response_time: metrics.avgResponseTime,
-          avg_length: userMetrics.avgLength,
-          emoji_density: userMetrics.emojiDensity,
-          we_ratio: userMetrics.weRatio,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'user_id,date' },
-      )
-      updated++
-    }
-  }
-
-  return { updated, date: today }
-}
-
-// ── Вспомогательная функция расчёта метрик ────────────────────
-function calcWarmthMetrics(
-  msgs: Array<{ user_id: string; text: string | null; created_at: string }>,
-  userId: string,
-  _partnerId: string,
-) {
-  const texts = msgs.map((m) => m.text ?? '')
-
-  // Средняя длина сообщений
-  const totalLen = texts.reduce((s, t) => s + t.length, 0)
-  const avgLength = texts.length > 0 ? Math.round(totalLen / texts.length) : 0
-
-  // Плотность эмодзи
-  const withEmoji = texts.filter((t) => EMOJI_REGEX.test(t)).length
-  const emojiDensity = texts.length > 0 ? +(withEmoji / texts.length).toFixed(3) : 0
-
-  // Частота «мы»-слов
-  const withWe = texts.filter((t) => WE_WORDS.test(t)).length
-  const weRatio = texts.length > 0 ? +(withWe / texts.length).toFixed(3) : 0
-
-  // Среднее время ответа (секунды между сменой собеседника)
-  let totalResponseTime = 0
-  let responseSamples = 0
-  for (let i = 1; i < msgs.length; i++) {
-    if (msgs[i].user_id !== msgs[i - 1].user_id) {
-      const diff =
-        (new Date(msgs[i - 1].created_at).getTime() - new Date(msgs[i].created_at).getTime()) /
-        1000
-      if (diff > 0 && diff < 86400) {
-        totalResponseTime += diff
-        responseSamples++
-      }
-    }
-  }
-  const avgResponseTime =
-    responseSamples > 0 ? Math.round(totalResponseTime / responseSamples) : 0
-
-  // Итоговый индекс теплоты (взвешенная сумма)
-  const lengthScore = Math.min(avgLength / 80, 1) * 0.25
-  const emojiScore = emojiDensity * 0.3
-  const weScore = Math.min(weRatio * 4, 1) * 0.25
-  // Быстрые ответы (< 5 минут) дают высокий балл
-  const responseScore =
-    avgResponseTime > 0
-      ? Math.max(0, 1 - avgResponseTime / (60 * 30)) * 0.2
-      : 0.1
-
-  const warmthIndex = +Math.min(
-    1,
-    Math.max(0, lengthScore + emojiScore + weScore + responseScore),
-  ).toFixed(3)
-
-  return { avgLength, emojiDensity, weRatio, avgResponseTime, warmthIndex }
-}
-
-// ══════════════════════════════════════════════════════════════
 // 3. Проверка триггеров капсул времени
 // ══════════════════════════════════════════════════════════════
 async function checkTimeCapsules(supabase: ReturnType<typeof createClient>) {
@@ -353,8 +184,7 @@ async function checkTimeCapsules(supabase: ReturnType<typeof createClient>) {
     .lte('trigger_date', now.toISOString())
 
   for (const cap of dateCapsules ?? []) {
-    await sendCapsule(supabase, cap)
-    fired++
+    if (await sendCapsule(supabase, cap)) fired++
   }
 
   // ── Тип 'days': прошло N дней с создания ─────────────────
@@ -369,8 +199,7 @@ async function checkTimeCapsules(supabase: ReturnType<typeof createClient>) {
     const sendAt = new Date(cap.created_at)
     sendAt.setDate(sendAt.getDate() + cap.trigger_days)
     if (now >= sendAt) {
-      await sendCapsule(supabase, cap)
-      fired++
+      if (await sendCapsule(supabase, cap)) fired++
     }
   }
 
@@ -406,8 +235,7 @@ async function checkTimeCapsules(supabase: ReturnType<typeof createClient>) {
 
     // Если за 7 дней было хотя бы 14 сообщений (~2/день) и молчание > 8ч
     if ((recentMsgs?.length ?? 0) >= 14 && silenceHours >= 8) {
-      await sendCapsule(supabase, cap)
-      fired++
+      if (await sendCapsule(supabase, cap)) fired++
     }
   }
 
@@ -419,28 +247,18 @@ async function sendCapsule(
   supabase: ReturnType<typeof createClient>,
   cap: Record<string, unknown>,
 ) {
-  const preview = (cap.message as string).slice(0, 60).trim()
-
-  // Создаём сообщение в чате с пометкой «Капсула времени»
-  await supabase.from('messages').insert({
-    user_id: cap.user_id,
-    text: `[Капсула времени]\n${cap.message}`,
-    created_at: new Date().toISOString(),
-  })
-
-  // Помечаем капсулу как отправленную
-  await supabase
-    .from('time_capsules')
-    .update({ is_sent: true, sent_at: new Date().toISOString() })
-    .eq('id', cap.id)
+  const { data: sent, error } = await supabase.rpc('deliver_love_capsule', { p_id: cap.id })
+  if (error) throw error
+  if (!sent) return false
 
   // Уведомляем партнёра о прибытии капсулы
   await pushToUser(
     supabase,
     cap.partner_id as string,
     'Капсула времени',
-    `Тебе пришло письмо из прошлого: «${preview}...»`,
+    'Тебе пришло письмо из прошлого. Открой чат.',
   )
+  return true
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -536,7 +354,7 @@ async function handleAIProxy(body: Record<string, unknown>): Promise<Response> {
   }
 
   const messages = (body.messages ?? []) as Array<{ role: string; content: string }>
-  const model    = (body.model as string) ?? 'grok-4.20-reasoning'
+  const model = Deno.env.get('AI_MODEL') || 'grok-4.20-reasoning'
 
   // Системный промпт советчика по отношениям
   const systemPrompt =
@@ -571,8 +389,8 @@ async function handleAIProxy(body: Record<string, unknown>): Promise<Response> {
   const xaiData = await upstream.json()
 
   if (!upstream.ok) {
-    console.error('[relationship-keeper] xAI error:', upstream.status, JSON.stringify(xaiData))
-    return new Response(JSON.stringify(xaiData), {
+    console.error('[relationship-keeper] xAI error:', upstream.status)
+    return new Response(JSON.stringify({ error: 'Ошибка ИИ' }), {
       status: upstream.status,
       headers: cors,
     })

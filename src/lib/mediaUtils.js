@@ -4,7 +4,7 @@
  * Provides:
  *   compressImage      — resize + quality-reduce before upload
  *   createThumbnail    — small preview for list rendering
- *   encryptAndUpload   — compress → (optional) encrypt → upload to Supabase Storage
+ *   uploadChatFile    — encrypt before uploading to private storage
  *   downloadAndDecrypt — download encrypted blob → decrypt → return object URL
  *
  * All canvas operations are async to avoid blocking the main thread.
@@ -17,6 +17,7 @@ import {
   encryptFile,
   decryptFile,
   encryptFileKey,
+  decryptFileKey,
   buildFileEncMeta,
 } from './crypto'
 
@@ -26,7 +27,6 @@ const MAX_FULL_W      = 1600  // px — max width/height for full image
 const FULL_QUALITY    = 0.85  // JPEG quality for full image
 const THUMB_W         = 320   // px — max width/height for thumbnail
 const THUMB_QUALITY   = 0.75
-const THUMB_SUFFIX    = '_thumb'
 
 const ALLOWED_TYPES   = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
 const MAX_FILE_MB     = 10
@@ -99,124 +99,97 @@ export async function createThumbnail(file) {
   return canvasToBlob(img, THUMB_W, THUMB_QUALITY)
 }
 
-/**
- * Compress, then optionally encrypt, then upload to Supabase Storage.
- *
- * @param {File}        file
- * @param {string}      basePath    — storage path without extension, e.g. "moments/abc"
- * @param {CryptoKey|null} roomKey  — if provided, encrypts before upload
- * @returns {{
- *   fullPath: string,
- *   thumbPath: string,
- *   publicUrl: string | null,        // null when encrypted
- *   thumbPublicUrl: string | null,
- *   encMeta: object | null,          // encryption metadata if encrypted
- *   thumbEncMeta: object | null,
- * }}
- */
-export async function processAndUpload(file, basePath, roomKey = null) {
-  const err = validateImageFile(file)
-  if (err) throw new Error(err)
 
-  const ext       = file.type === 'image/gif' ? 'gif' : 'jpg'
-  const fullPath  = `${basePath}.${ext}`
-  const thumbPath = `${basePath}${THUMB_SUFFIX}.${ext}`
+const storage = () => supabase.storage.from('pair-media')
+const prefix = 'pair-media:'
+export const isPrivate = url => typeof url === 'string' && url.startsWith(prefix)
+const pathOf = ref => ref.slice(prefix.length)
 
-  const [fullBlob, thumbBlob] = await Promise.all([
-    compressImage(file),
-    createThumbnail(file),
-  ])
-
-  if (roomKey) {
-    // ── Encrypted upload ──────────────────────────────────────────────────
-    const [fullBuf, thumbBuf] = await Promise.all([
-      fullBlob.arrayBuffer(),
-      thumbBlob.arrayBuffer(),
-    ])
-
-    const [fileKey, thumbKey] = await Promise.all([
-      generateFileKey(),
-      generateFileKey(),
-    ])
-
-    const [
-      { encryptedBuffer: encFull,  iv: ivFull  },
-      { encryptedBuffer: encThumb, iv: ivThumb },
-    ] = await Promise.all([
-      encryptFile(fullBuf, fileKey),
-      encryptFile(thumbBuf, thumbKey),
-    ])
-
-    const [encFileKeyEnv, encThumbKeyEnv] = await Promise.all([
-      encryptFileKey(fileKey, roomKey),
-      encryptFileKey(thumbKey, roomKey),
-    ])
-
-    const [{ error: e1 }, { error: e2 }] = await Promise.all([
-      supabase.storage.from('photos').upload(fullPath,  encFull,  { upsert: true, contentType: 'application/octet-stream' }),
-      supabase.storage.from('photos').upload(thumbPath, encThumb, { upsert: true, contentType: 'application/octet-stream' }),
-    ])
-    if (e1) throw new Error(`Upload failed: ${e1.message}`)
-    if (e2) throw new Error(`Thumb upload failed: ${e2.message}`)
-
-    return {
-      fullPath,
-      thumbPath,
-      publicUrl: null,
-      thumbPublicUrl: null,
-      encMeta: buildFileEncMeta({
-        iv: ivFull, encryptedFileKeyEnvelope: encFileKeyEnv,
-        mimeType: file.type, originalSize: fullBlob.size,
-      }),
-      thumbEncMeta: buildFileEncMeta({
-        iv: ivThumb, encryptedFileKeyEnvelope: encThumbKeyEnv,
-        mimeType: file.type, originalSize: thumbBlob.size,
-      }),
-    }
-  }
-
-  // ── Plaintext upload (legacy / no E2EE yet) ───────────────────────────────
-  const [{ error: e1 }, { error: e2 }] = await Promise.all([
-    supabase.storage.from('photos').upload(fullPath,  fullBlob,  { upsert: true, contentType: file.type }),
-    supabase.storage.from('photos').upload(thumbPath, thumbBlob, { upsert: true, contentType: file.type }),
-  ])
-  if (e1) throw new Error(`Upload failed: ${e1.message}`)
-  if (e2) throw new Error(`Thumb upload failed: ${e2.message}`)
-
-  const publicUrl      = supabase.storage.from('photos').getPublicUrl(fullPath).data.publicUrl
-  const thumbPublicUrl = supabase.storage.from('photos').getPublicUrl(thumbPath).data.publicUrl
-
-  return { fullPath, thumbPath, publicUrl, thumbPublicUrl, encMeta: null, thumbEncMeta: null }
+// The DB holds permanent object references, never time-limited URLs.
+async function put(uid, pid, blob) {
+  if (!uid) throw new Error('Войдите в аккаунт')
+  const path = [uid, pid || 'solo', crypto.randomUUID()].join('/')
+  const { error } = await storage().upload(path, blob, { contentType: blob.type, cacheControl: '0' })
+  if (error) throw error
+  return prefix + path
 }
 
-/**
- * Download an encrypted file from Supabase Storage, decrypt it, and return an object URL.
- * Caller MUST call URL.revokeObjectURL(url) when done to avoid memory leaks.
- *
- * @param {string}     storagePath
- * @param {object}     encMeta     — { iv, file_key_enc, mime }
- * @param {CryptoKey}  roomKey
- * @returns {Promise<string>}  object URL
- */
-export async function downloadAndDecrypt(storagePath, encMeta, roomKey) {
-  const { data, error } = await supabase.storage.from('photos').download(storagePath)
-  if (error) throw new Error(`Download failed: ${error.message}`)
+export async function uploadPhoto(file, uid, pid) {
+  const err = validateImageFile(file)
+  if (err) throw new Error(err)
+  return put(uid, pid, await compressImage(file))
+}
 
-  const { decryptFileKey } = await import('./crypto')
-  const fileKey = await decryptFileKey(encMeta.file_key_enc, roomKey)
-
-  const encBuf = await data.arrayBuffer()
-
-  let ivBytes
-  if (typeof encMeta.iv === 'string') {
-    const bin = atob(encMeta.iv)
-    ivBytes = new Uint8Array(bin.length)
-    for (let i = 0; i < bin.length; i++) ivBytes[i] = bin.charCodeAt(i)
-  } else {
-    ivBytes = new Uint8Array(encMeta.iv)
+export async function processAndUpload(file, uid, pid) {
+  const full = await uploadPhoto(file, uid, pid)
+  try {
+    const thumb = await put(uid, pid, await createThumbnail(file))
+    return { full, thumb }
+  } catch (error) {
+    await removeMedia(uid, [full])
+    throw error
   }
+}
 
-  const plainBuf = await decryptFile(encBuf, fileKey, ivBytes)
-  const blob = new Blob([plainBuf], { type: encMeta.mime || 'image/jpeg' })
-  return URL.createObjectURL(blob)
+// Never derive deletion targets from arbitrary URLs or another user's paths.
+export async function removeMedia(uid, refs) {
+  const files = refs.filter(Boolean)
+  const paths = files.filter(isPrivate).map(pathOf)
+    .filter(path => path.startsWith(uid + '/') && /^[a-z0-9-]+\/[a-z0-9-]+\/[a-z0-9-]+$/.test(path))
+  if (!paths.length) return !files.length
+  try {
+    const { error, data } = await storage().remove(paths)
+    return !error && data?.length === files.length
+  } catch { return false }
+}
+
+export async function deleteWithMedia(table, id, uid, columns) {
+  const { data, error } = await supabase.from(table).delete().eq('id', id).eq('user_id', uid)
+    .select(columns.join(',')).single()
+  if (error || !data) return 'failed'
+  const removed = await removeMedia(uid, columns.map(key => data[key]))
+  return removed ? 'deleted' : 'retained'
+}
+
+export async function uploadChatFile(file, uid, pid, roomKey) {
+  if (!pid || !roomKey) throw new Error('Дождитесь обмена ключами')
+  if (file.size > 48 * 1024 * 1024) throw new Error('Максимальный размер файла — 48 МБ')
+  const fileKey = await generateFileKey()
+  const { encryptedBuffer, iv } = await encryptFile(await file.arrayBuffer(), fileKey)
+  const meta = buildFileEncMeta({
+    iv, encryptedFileKeyEnvelope: await encryptFileKey(fileKey, roomKey),
+    mimeType: file.type.split(';')[0], originalSize: file.size,
+  })
+  const ref = await put(uid, pid, new Blob([encryptedBuffer], { type: 'application/octet-stream' }))
+  return { ref, meta }
+}
+
+export async function downloadAndDecrypt(ref, meta, roomKeys) {
+  if (!isPrivate(ref) || !meta) throw new Error('Missing media metadata')
+  let key
+  for (const roomKey of roomKeys) {
+    try { key = await decryptFileKey(meta.file_key_enc, roomKey); break }
+    catch { /* try older partner keys */ }
+  }
+  if (!key) throw new Error('No matching key')
+  const { data, error } = await storage().download(pathOf(ref))
+  if (error) throw error
+  const iv = Uint8Array.from(atob(meta.iv), c => c.charCodeAt(0))
+  const plain = await decryptFile(await data.arrayBuffer(), key, iv)
+  const type = /^(audio|video)\/[a-z0-9.+-]+$/.test(meta.mime) || ALLOWED_TYPES.includes(meta.mime)
+    ? meta.mime : 'application/octet-stream'
+  return URL.createObjectURL(new Blob([plain], { type }))
+}
+
+export async function signPhotos(refs) {
+  const links = {}
+  for (let i = 0; i < refs.length; i += 100) {
+    const paths = refs.slice(i, i + 100).map(pathOf)
+    const { data, error } = await storage().createSignedUrls(paths, 900)
+    if (error) throw error
+    for (const item of data) {
+      if (item.signedUrl) links[prefix + item.path] = item.signedUrl
+    }
+  }
+  return links
 }

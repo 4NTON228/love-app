@@ -9,11 +9,14 @@ export function useCalls(uid,pid,key) {
   const recording = useRef(false)
   useEffect(()=>{
     setView(null)
-    if (!pid || !key || pid===uid) return
-    const engine=callSession(uid,pid,key,recording,setView)
+    if (!pid || pid===uid) return
+    const engine=callSession(uid,pid,recording,setView)
     session.current=engine
     return ()=>{ session.current=null; engine.dispose() }
-  },[uid,pid,key])
+  },[uid,pid])
+  // A reconnect re-derives the chat key. Keep the existing session and its
+  // negotiated key until hangup, using the refreshed key for future calls.
+  useEffect(()=>{session.current?.setKey(key)},[key,uid,pid])
   return {
     recording,view,
     dial(video) {
@@ -43,8 +46,8 @@ function Feed({stream,local,video}) {
 }
 
 const states={
-  incoming:'Входящий вызов',preparing:'Подготовка…',ringing:'Вызов…',
-  connecting:'Соединяем…',reconnecting:'Восстанавливаем связь…',
+  keys:'Ждём ключ чата…',incoming:'Входящий вызов',preparing:'Подготовка…',ringing:'Вызов…',
+  connecting:'Соединяем…',fallback:'Пробуем запасную связь…',reconnecting:'Восстанавливаем связь…',
 }
 function tone() {
   try {
@@ -69,7 +72,15 @@ function tone() {
 }
 
 export function CallScreen({calls,partner}) {
-  const {phase,video,connected,remote,local,reason}=calls.view
+  const {phase,video,connected,remote,local,reason,relay,sound}=calls.view
+  const [blocked,setBlocked]=useState(false)
+  useEffect(()=>{
+    if (!relay || !sound) return
+    const update=()=>setBlocked(sound.state!=='running')
+    update()
+    sound.addEventListener('statechange',update)
+    return ()=>sound.removeEventListener('statechange',update)
+  },[relay,sound])
   const incoming=phase==='incoming'
   const [seconds,setSeconds]=useState(0)
   const [mute,setMute]=useState(false)
@@ -87,14 +98,18 @@ export function CallScreen({calls,partner}) {
   },[connected])
   const duration=Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')
   return <section className="call-screen" role="dialog" aria-modal="true" aria-label="Звонок">
+    {relay && video && <img className="peer-view relay-picture" ref={relay.attach} alt=""/>}
+    {blocked && relay && <button className="allow-play" onClick={()=>sound.resume().catch(()=>{})}>
+      <Volume2 size={20}/>Включить звук</button>}
     {remote && <Feed stream={remote} video={video} local={false}/>}
     {local && video && !hide && <Feed stream={local} video local/>}
     <header>
       <small>{video?'Видеозвонок':'Аудиозвонок'}</small>
       <h2>{name}</h2>
-      <p role="status">{reason || states[phase] || duration}</p>
+      <p role="status">{reason || states[phase] || ('На связи · '+duration)}</p>
+      {relay && phase==='connected' && <small>Запасная связь{video?' · низкое качество':''}</small>}
     </header>
-    {(!remote || !video) && <div className={'caller'+(incoming?' ringing':'')}>
+    {(!video || (!relay && !remote)) && <div className={'caller'+(incoming?' ringing':'')}>
       {partner?.avatar_url ? <img src={partner.avatar_url} alt=""/> : name.slice(0,1)}
     </div>}
     <footer>

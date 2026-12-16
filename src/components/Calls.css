@@ -6,8 +6,8 @@
 .call-screen .peer-view { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; z-index:-2 }
 .call-screen:before { content:""; position:absolute; inset:0; background:linear-gradient(#1b1024a8,transparent 35% 64%,#170d1ce6); z-index:-1 }
 .call-screen .self-view { position:absolute; bottom:calc(var(--safe-bottom) + 146px); right:18px; width:min(27vw,140px); aspect-ratio:3/4; transform:scaleX(-1); object-fit:cover; border-radius:20px; box-shadow:0 0 0 1px #fff4,0 6px 25px #0004 }
-.caller { width:min(38vw,30vh,170px); aspect-ratio:1; border-radius:50%; align-self:center; font-size:54px; display:grid; place-items:center; color:var(--plum); background:var(--satin); box-shadow:0 0 0 17px #ffffff0f,0 0 0 38px #ffffff06 }
-.caller img { width:100%; height:100%; object-fit:cover; border-radius:inherit }
+.caller { position:relative; --diameter:min(38vw,30vh,170px); width:var(--diameter); height:var(--diameter); overflow:hidden; min-height:0; border-radius:50%; align-self:center; font-size:54px; display:grid; place-items:center; color:var(--plum); background:var(--satin); box-shadow:0 0 0 17px #ffffff0f,0 0 0 38px #ffffff06 }
+.caller img { position:absolute; inset:0; display:block; width:100%; height:100%; object-fit:cover; border-radius:inherit }
 .call-screen footer { grid-row:3; display:flex; gap:clamp(22px,9vw,66px) }
 .call-screen button { display:grid; place-items:center; border-radius:50%; width:62px; height:62px; position:relative; background:#ffffff2e; backdrop-filter:blur(16px); box-shadow:inset 0 0 0 1px #ffffff1a }
 .call-screen button[aria-pressed=true] { background:white; color:#281c2b }
@@ -19,3 +19,6 @@
   .caller.ringing { animation:ring-wave 1.4s ease-in-out infinite alternate }
   @keyframes ring-wave { to { box-shadow:0 0 0 25px #ffffff16,0 0 0 55px #ffffff0a } }
 }
+
+.relay-picture:not([src]) { visibility:hidden }
+.call-screen .allow-play { z-index:2 }

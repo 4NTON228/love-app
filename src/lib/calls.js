@@ -1,3 +1,5 @@
+import { openSound, ringback } from './callAudio'
+import { createRelay } from './callRelay'
 import { supabase } from './supabase'
 import { encryptMessage, decryptMessage } from './crypto'
 import { sendPushNotification } from './push'
@@ -17,73 +19,140 @@ async function iceServers() {
   return servers
 }
 
-export function callSession(uid,pid,key,recording,render) {
+export function callSession(uid,pid,recording,render) {
   const channel = supabase.channel('calls-'+[uid,pid].sort().join('-'),{config:{broadcast:{ack:true}}})
   const device = crypto.randomUUID()
   const ended = new Set()
-  let current, disposed = false
+  let current, key, disposed = false
   function display(c,phase) {
     if (c !== current || disposed) return
     c.phase = phase
     render({...c})
   }
   async function send(c,type,detail) {
+    if (type==='media' && (current!==c || channel.state!=='joined')) return false
     const message = {app:'love-call-1',id:c.id,from:uid,to:pid,device,target:c.remoteDevice,
       at:Date.now(),video:c.video,type,detail}
     try {
-      const payload = {box:await encryptMessage(JSON.stringify(message),key)}
+      const payload = {box:await encryptMessage(JSON.stringify(message),c.key || key)}
+      if (type==='media' && (current!==c || channel.state!=='joined')) return false
       return await channel.send({type:'broadcast',event:'signal',payload}) === 'ok'
     } catch { return false }
   }
   function finish(c,reason,notify=true) {
     if (!c || current!==c) return
     current = null
-    if (notify) send(c,'end')
+    if (notify && c.key) send(c,'end',reason ? 'failed' : null)
     ended.add(c.id)
     if (ended.size>100) ended.delete(ended.values().next().value)
     closeAlert(c.id)
     clearTimeout(c.timeout)
     clearTimeout(c.disconnect)
     clearInterval(c.ringing)
+    clearInterval(c.sync)
+    clearInterval(c.watch)
+    c.silence?.()
+    c.relay?.close()
+    c.sound?.close().catch(()=>{})
     c.pc?.close()
     stop(c.local)
     stop(c.remote)
-    if (!disposed) render(reason ? {phase:'error',reason} : null)
+    if (!disposed) render(reason ? {phase:'error',reason,video:c.video} : null)
   }
-  function timeout(c,ms,reason) {
+  function timeout(c,ms,reason,expire=()=>finish(c,reason)) {
     clearTimeout(c.timeout)
-    c.timeout = setTimeout(()=>finish(c,reason),ms)
+    c.timeout = setTimeout(expire,ms)
+  }
+  function connected(c) {
+    clearTimeout(c.timeout)
+    clearTimeout(c.disconnect)
+    clearInterval(c.sync)
+    c.connected ||= Date.now()
+    display(c,'connected')
+  }
+
+  // Never send media just because a notification or an offer arrived.
+  // Both local consent and an accepted, device-bound call are required.
+  async function fallback(c) {
+    if (current!==c || !c.accepted || !c.remoteDevice || !c.local || c.switching) return
+    c.switching=true
+    clearTimeout(c.disconnect)
+    clearInterval(c.sync)
+    c.pc?.close()
+    c.pc=null
+    stop(c.remote)
+    c.remote=null
+    display(c,'fallback')
+    timeout(c,16000,'Запасная связь недоступна. Проверьте интернет и повторите звонок.')
+    const request=()=>send(c,'relay')
+    request()
+    c.sync=setInterval(request,1800)
+    try {
+      const relay=await createRelay(c.sound,c.local,async packet=>c.peerReady && send(c,'media',packet),()=>c===current)
+      if (c!==current) return relay?.close()
+      c.relay=relay
+      display(c,'fallback')
+      c.watch=setInterval(()=>{
+        if (!c.lastPacket) return
+        const lag=performance.now()-c.lastPacket
+        if (lag>16000) finish(c,'Связь потеряна. Попробуйте позвонить снова.')
+        else if (lag>3000 && c.phase==='connected') display(c,'reconnecting')
+      },1000)
+    } catch (error) {
+      console.warn('Call audio unavailable',error.name)
+      finish(c,'Не удалось включить запасной аудиоканал.')
+    }
+  }
+
+  function negotiate(c) {
+    c.accepted=true
+    display(c,'connecting')
+    timeout(c,8500, null,()=>fallback(c))
+    const repeat=()=>{
+      if (c!==current || c.switching) return
+      const local=c.pc?.localDescription
+      if (local) send(c,local.type,{type:local.type,sdp:local.sdp})
+      else if (!c.outbound) send(c,'accept')
+    }
+    c.sync=setInterval(repeat,1600)
+    if (!c.outbound) repeat()
   }
   function peer(c,servers) {
-    const pc = new RTCPeerConnection({iceServers:servers})
-    c.pc = pc
+    const pc=new RTCPeerConnection({iceServers:servers})
+    c.pc=pc
+    const live=()=>c===current && pc===c.pc
     c.local.getTracks().forEach(t=>pc.addTrack(t,c.local))
-    pc.onicecandidate = e => {
-      if (e.candidate && c===current) send(c,'ice',e.candidate.toJSON())
+    pc.onicecandidate=e=>{
+      if (e.candidate && live()) send(c,'ice',e.candidate.toJSON())
     }
-    pc.ontrack = e => {
-      if (c!==current) return
+    pc.ontrack=e=>{
+      if (!live()) return
       c.remote ||= new MediaStream()
       c.remote.addTrack(e.track)
       display(c,c.phase)
     }
-    pc.onconnectionstatechange = () => {
-      if (c!==current) return
-      if (pc.connectionState==='connected') {
-        clearTimeout(c.timeout)
-        clearTimeout(c.disconnect)
-        c.connected ||= Date.now()
-        display(c,'connected')
-      } else if (pc.connectionState==='failed') {
-        finish(c,'Не удалось соединиться. Попробуйте другую сеть.')
-      } else if (pc.connectionState==='disconnected') {
+    const check=()=>{
+      if (!live()) return
+      const state=pc.connectionState, ice=pc.iceConnectionState
+      if (state==='failed' || ice==='failed') return fallback(c)
+      if (state==='disconnected' || ice==='disconnected') {
+        if (c.phase==='reconnecting') return
         display(c,'reconnecting')
-        clearTimeout(c.disconnect)
-        c.disconnect=setTimeout(()=>finish(c,'Соединение прервано.'),12000)
+        c.disconnect=setTimeout(()=>fallback(c),4000)
+      } else if (state==='connected' || (!state && ['connected','completed'].includes(ice))) {
+        connected(c)
       }
     }
+    pc.onconnectionstatechange=check
+    pc.oniceconnectionstatechange=check
   }
   async function prepare(c) {
+    c.sound ||= openSound()
+    if (!c.key) {
+      display(c,'keys')
+      timeout(c,14000,'Нет ключа чата. Проверьте подключение и ключи обоих участников.')
+      return
+    }
     display(c,'preparing')
     closeAlert(c.id)
     timeout(c,45000,'Не удалось начать звонок. Проверьте разрешения.')
@@ -98,8 +167,9 @@ export function callSession(uid,pid,key,recording,render) {
       display(c,'preparing')
       const ice = await servers
       if (current!==c) return
-      peer(c,ice)
+      try { peer(c,ice) } catch { c.pc?.close(); c.pc=null }
       if (c.outbound) {
+        c.silence=ringback(c.sound)
         display(c,'ringing')
         timeout(c,ringMs,'Нет ответа')
         const expires = Date.now()+ringMs
@@ -108,9 +178,7 @@ export function callSession(uid,pid,key,recording,render) {
         c.ringing = setInterval(ring,1800)
         sendPushNotification('Love App · Звонок',{kind:'call',id:c.id,video:c.video,expires},pid)
       } else {
-        display(c,'connecting')
-        timeout(c,30000,'Не удалось соединиться.')
-        if (!await send(c,'accept')) finish(c,'Нет связи с партнёром.')
+        negotiate(c)
       }
     } catch (e) {
       finish(c,e.name==='NotAllowedError' ? 'Разрешите доступ к микрофону'+(c.video?' и камере':'')+' в настройках браузера.' :
@@ -127,16 +195,16 @@ export function callSession(uid,pid,key,recording,render) {
     if (choice==='decline') finish(current)
   }
   async function receive({payload}) {
-    if (!payload?.box || disposed) return
+    if (!payload?.box || disposed || (!key && !current)) return
     let m
-    try { m=JSON.parse(await decryptMessage(payload.box,key)) } catch { return }
+    try { m=JSON.parse(await decryptMessage(payload.box,current?.key || key)) } catch { return }
     if (disposed || m?.app!=='love-call-1' || m.from!==pid || m.to!==uid ||
       !Number.isFinite(m.at) || Math.abs(Date.now()-m.at)>60000 || ended.has(m.id) ||
       (m.target && m.target!==device)) return
     if (m.type==='ring') {
       if (!Number.isFinite(m.detail) || Date.now() >= m.detail || m.detail > Date.now()+60000) return
       if (current?.id===m.id) return
-      const next = {id:m.id,video:m.video,remoteDevice:m.device,ice:[]}
+      const next = {key,id:m.id,video:m.video,remoteDevice:m.device,ice:[]}
       if (recording.current || current) {
         if (current?.phase==='ringing' && current.id>m.id) finish(current)
         else { send(next,'busy'); return }
@@ -156,9 +224,29 @@ export function callSession(uid,pid,key,recording,render) {
       if (m.type==='accept') send({...c,remoteDevice:m.device},'end')
       return
     }
-    if (m.type==='end' || m.type==='busy') return finish(c,m.type==='busy'?'Партнёр занят':null,false)
+    if (m.type==='end' || m.type==='busy') {
+      const reason=m.type==='busy' ? 'Партнёр занят' : m.detail==='failed' ? 'Партнёру не удалось подключиться.' : null
+      return finish(c,reason,false)
+    }
+    if (m.type==='relay' || m.type==='relay-ready' || m.type==='media') {
+      if (!c.accepted || !c.remoteDevice || m.device!==c.remoteDevice) return
+      c.peerReady=true
+      if (!c.switching) return fallback(c)
+      if (m.type==='relay' && c.lastPacket) send(c,'relay-ready')
+      if (m.type==='media' && c.relay && Math.abs(Date.now()-m.at)<5000) {
+        try {
+          if (c.relay.receive(m.detail)) {
+            c.lastPacket=performance.now()
+            if (c.phase!=='connected') connected(c)
+          }
+        } catch { /* Discard malformed packets, keep the call open. */ }
+      }
+      return
+    }
+    if (c.switching) return
     const pc=c.pc
-    if (!pc || (c.outbound && !c.remoteDevice && m.type==='ice')) return
+    if (!pc && m.type!=='accept') return
+    if (c.outbound && !c.remoteDevice && m.type==='ice') return
     try {
       if (m.type==='ice') {
         if (!pc.remoteDescription) c.ice.push(m.detail)
@@ -166,28 +254,48 @@ export function callSession(uid,pid,key,recording,render) {
       } else if (m.type==='accept' && c.phase==='ringing') {
         c.remoteDevice=m.device
         clearInterval(c.ringing)
-        display(c,'connecting')
-        timeout(c,30000,'Не удалось соединиться.')
+        c.silence?.()
+        c.silence=null
+        negotiate(c)
+        if (!pc) return fallback(c)
         await pc.setLocalDescription(await pc.createOffer())
-        if (!await send(c,'offer',pc.localDescription.toJSON())) finish(c,'Нет связи с партнёром.')
-      } else if (c.phase==='connecting' && m.type===(c.outbound?'answer':'offer')) {
+        if (c===current && c.pc===pc) send(c,'offer',{type:'offer',sdp:pc.localDescription.sdp})
+      } else if (c.accepted && m.type===(c.outbound?'answer':'offer')) {
+        // Repeated SDP doubles as a repair for lost trickle ICE messages.
+        if (c.setting) return
+        if (pc.remoteDescription) {
+          if (c.phase==='connected') return
+          for (const line of m.detail.sdp.split(/\r?\n/)) {
+            if (line.startsWith('a=candidate:')) await pc.addIceCandidate({candidate:line.slice(2),sdpMLineIndex:0}).catch(()=>{})
+          }
+          return
+        }
+        c.setting=true
         await pc.setRemoteDescription(m.detail)
         for (const candidate of c.ice.splice(0)) await pc.addIceCandidate(candidate).catch(()=>{})
         if (!c.outbound) {
           await pc.setLocalDescription(await pc.createAnswer())
-          if (!await send(c,'answer',pc.localDescription.toJSON())) finish(c,'Нет связи с партнёром.')
+          if (c===current && c.pc===pc) send(c,'answer',{type:'answer',sdp:pc.localDescription.sdp})
         }
+        c.setting=false
       }
-    } catch { finish(c,'Не удалось установить соединение.') }
+    } catch { fallback(c) }
   }
   channel.on('broadcast',{event:'signal'},receive).subscribe()
   const leave=()=>finish(current)
   window.addEventListener('pagehide',leave)
   window.addEventListener('love:call-action',action)
   return {
+    setKey(value) {
+      key=value
+      if (key && current?.phase==='keys') {
+        current.key=key
+        prepare(current)
+      }
+    },
     dial(video) {
       if (current || recording.current) return
-      current={id:crypto.randomUUID(),video,outbound:true,ice:[]}
+      current={key,id:crypto.randomUUID(),video,outbound:true,ice:[]}
       prepare(current)
     },
     answer, leave,

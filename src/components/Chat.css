@@ -164,3 +164,39 @@
 .out .voice-player button { background:#85375922 }
 .out .voice-player button:first-of-type { background:#6b2b48; color:var(--rose-light) }
 .out .voice-wave i { background:#752949 }
+
+/* The capture target stays mounted and follows the finger until lock or cancel. */
+.chat-compose .rec-button { width:48px; height:48px; margin:-2px 0; position:relative }
+.app .chat-compose .rec-button[data-press],
+.app .chat-compose .rec-bar:has(.rec-lock)+.rec-button {
+  background:var(--satin); color:var(--plum); opacity:1;
+  box-shadow:0 0 0 6px #ffb6d02b,0 4px 18px #30132133;
+}
+.chat-compose .rec-button[data-press] { transform:scale(1.07) }
+.chat-compose .rec-bar:has(.rec-lock)+.rec-button {
+  transform:translate(var(--slide-x,0),var(--slide-y,0)) scale(1.14)
+}
+.chat-compose .rec-bar { background:#271b26; color:var(--ink); padding-left:14px }
+.chat-compose .rec-lock { right:12px; background:#462e40; color:var(--rose); box-shadow:var(--edge); pointer-events:none }
+.chat-compose .rec-drag,.chat-compose .rec-loading,.rec-paused { color:var(--rose-light); font-size:13px }
+.chat-compose .rec-tip { background:#432e3d; color:var(--rose-light); box-shadow:var(--edge); z-index:6 }
+.chat-compose .rec-bar button { color:var(--rose); width:40px }
+.chat-compose .rec-bar .chat-send { color:var(--plum); width:44px; background:var(--satin) }
+.chat-compose .live-wave i { background:var(--rose) }
+.rec-time { font-size:14px }
+.rec-orbit.rec-wait { display:grid; place-items:center; background:#301f30; color:var(--rose); border:3px solid #ffc7d87a }
+.rec-bar[data-paused] .rec-time:before { background:#c5b3be }
+.rec-bar[data-paused] .rec-orbit:after { content:'Пауза'; position:absolute; inset:0; display:grid; place-items:center; background:#291926; border-radius:50% }
+@media(max-width:355px) {
+  .chat-compose .rec-bar { gap:2px; padding-inline:8px }
+  .chat-compose .rec-bar:has(.rec-lock) { padding-right:68px }
+  .chat-compose .rec-bar button { width:37px }
+  .rec-paused { display:none }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .rec-button svg { animation:rec-switch .16s ease-out }
+  .rec-lock,.rec-orbit { animation:arrive .16s ease-out }
+  .rec-bar:not([data-paused]) .rec-time:before,.rec-wait svg { animation:rec-breathe .85s ease-in-out infinite alternate }
+  @keyframes rec-switch { from { transform:scale(.7) rotate(-16deg) } }
+  @keyframes rec-breathe { to { opacity:.42 } }
+}

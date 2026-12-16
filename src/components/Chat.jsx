@@ -1,3 +1,4 @@
+import { usePair } from './Pair'
 import { PlaybackWave } from './VoiceWave'
 import { useBackLayer } from '../hooks/useBack'
 import { createPortal } from 'react-dom'
@@ -583,6 +584,7 @@ export default function Chat({ session, profile, darkMode, onNavigate, onBack })
   }, [roomKeys])
   // ─────────────────────────────────────────────────────────────────────────────
 
+  const { openPartner, show:partnerOpen } = usePair()
   const dark = darkMode
   const SURF = dark ? '#17181b' : '#FFFFFF'
   const INK = dark ? '#f6f6f8' : '#1C0A0E'
@@ -773,7 +775,7 @@ export default function Chat({ session, profile, darkMode, onNavigate, onBack })
   const reading = useRef(new Set())
   useEffect(() => {
     const list = listRef.current
-    if (!list || !pid || !online || !visible || showSearch || ctxMenu || lightboxUrl) return
+    if (!list || !pid || !online || !visible || partnerOpen || showSearch || ctxMenu || lightboxUrl) return
     const unread = new Set(messages.filter(m => m.user_id === pid && !m.read_at && !m._decryptFailed).map(m => m.id))
     if (!unread.size) return
     const observer = new IntersectionObserver(async entries => {
@@ -790,7 +792,7 @@ export default function Chat({ session, profile, darkMode, onNavigate, onBack })
       if (unread.has(node.dataset.msgId)) observer.observe(node)
     })
     return () => observer.disconnect()
-  }, [messages, pid, online, visible, showSearch, ctxMenu, lightboxUrl])
+  }, [messages, pid, online, visible, partnerOpen, showSearch, ctxMenu, lightboxUrl])
 
   useEffect(() => {
     if (!uid || !pid) { setLoading(false); return }
@@ -1116,7 +1118,7 @@ export default function Chat({ session, profile, darkMode, onNavigate, onBack })
   }
 
   // The composer changes on every keystroke. Keep message props stable and handlers current.
-  useBackLayer(recording || lightboxUrl || ctxMenu || showSearch || emojiOpen || attachments || editingId || replyTo || attachment, () => {
+  useBackLayer(!partnerOpen && (recording || lightboxUrl || ctxMenu || showSearch || emojiOpen || attachments || editingId || replyTo || attachment), () => {
     if (recording) return
     if (lightboxUrl) return setLightboxUrl(null)
     if (ctxMenu) return setCtxMenu(null)
@@ -1151,19 +1153,21 @@ export default function Chat({ session, profile, darkMode, onNavigate, onBack })
     <div className="chat-room">
       <div className="chat-head">
         <button className="chat-back" aria-label="Назад" onClick={onBack}><ChevronLeft size={28}/></button>
-        <Avatar url={partnerAvatar} size={40} />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div className="chat-name">
-            <strong>{partnerName}</strong>
-            {roomKey && <Lock size={13} aria-label="Сквозное шифрование"/>}
+        <button className="chat-profile" disabled={recording} onClick={openPartner} aria-label="Открыть профиль партнёра">
+          <Avatar url={partnerAvatar} size={40} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="chat-name">
+              <strong>{partnerName}</strong>
+              {roomKey && <Lock size={13} aria-label="Сквозное шифрование"/>}
+            </div>
+            <div className="chat-presence" style={{ color: (partnerTyping || partnerRecording || isOnline(partnerLastSeen)) ? (dark ? 'var(--rose)' : '#177354') : MUTED }}>
+              {partnerRecording === 'voice' ? 'записывает голосовое...'
+                : partnerRecording === 'video' ? 'записывает кружочек...'
+                : partnerTyping ? 'печатает...'
+                : fmtLastSeen(partnerLastSeen)}
+            </div>
           </div>
-          <div className="chat-presence" style={{ color: (partnerTyping || partnerRecording || isOnline(partnerLastSeen)) ? (dark ? '#d2d3d8' : '#177354') : MUTED }}>
-            {partnerRecording === 'voice' ? 'записывает голосовое...'
-              : partnerRecording === 'video' ? 'записывает кружочек...'
-              : partnerTyping ? 'печатает...'
-              : fmtLastSeen(partnerLastSeen)}
-          </div>
-        </div>
+        </button>
         <button disabled={recording} aria-label="Поиск и избранное" onClick={() => setShowSearch('Все')}><Search size={20}/></button>
       </div>
 

@@ -1,0 +1,134 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { Cake, Check, ChevronRight, Heart, HeartHandshake, MessageCircle, X } from 'lucide-react'
+import { supabase } from '../lib/supabase'
+import { birthCountdown, dayLabel, daysTogether } from '../lib/sections'
+import { useBackLayer } from '../hooks/useBack'
+import { useHugs } from '../hooks/useHugs'
+import './Pair.css'
+
+const PairContext = createContext(null)
+export const usePair = () => useContext(PairContext)
+
+export function Portrait({ person }) {
+  const [failed, setFailed] = useState(null)
+  const url = person?.avatar_url
+  return url && failed !== url
+    ? <img className="portrait" src={url} alt="" onError={() => setFailed(url)}/>
+    : <span className="portrait">{person?.name?.slice(0,1).toUpperCase() || '·'}</span>
+}
+
+export function PartnerRow() {
+  const { partner, openPartner } = usePair()
+  return <button className="partner-row" onClick={openPartner} aria-label="Открыть профиль партнёра">
+    <Portrait person={partner}/>
+    <strong>{partner?.name || 'Партнёр'}</strong>
+    <ChevronRight size={19}/>
+  </button>
+}
+
+export function HugButton() {
+  const { hugs } = usePair()
+  const sent = hugs.status === 'sent'
+  return <button className="hug-button" disabled={sent || hugs.status === 'sending'} onClick={hugs.send} aria-live="polite">
+    {sent ? <Check size={20}/> : <HeartHandshake size={21}/>}
+    {sent ? 'Отправлено' : hugs.status === 'sending' ? 'Обнимаю…' : 'Обнять'}
+  </button>
+}
+
+export function HugNotice() {
+  const { hugs, partner, show, tab } = usePair()
+  if (hugs.incoming) return <div className="hug-notice">
+    <Heart size={25} fill="currentColor"/>
+    <div role="status"><strong>{partner?.name || 'Партнёр'}</strong> обнимает тебя</div>
+    <button className="hug-reply" disabled={hugs.status === 'sending'} onClick={hugs.send}>Обнять в ответ</button>
+    <button aria-label="Скрыть объятие" onClick={hugs.dismiss}><X size={18}/></button>
+  </div>
+  if (hugs.status === 'sent' && !show && tab !== 'home') return <div className="hug-notice" role="status">
+    <Heart size={20} fill="currentColor"/>Объятие отправлено
+  </div>
+  if (hugs.status === 'error') return <div className="hug-notice" role="status">
+    Не удалось доставить объятие. Попробуй позже.
+  </div>
+  return null
+}
+
+function PartnerCard({ close, write }) {
+  const ref = useRef(null)
+  const { partner, start, error, refresh } = usePair()
+  const days = daysTogether(start)
+  const birthday = birthCountdown(partner?.birthday)
+  useBackLayer(true,close)
+  useEffect(() => {
+    const dialog = ref.current
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return <dialog className="partner-card" ref={ref} aria-labelledby="partner-name"
+    onCancel={close} onClick={e => { if (e.target === ref.current) close() }}>
+    <div>
+      <button className="partner-close" onClick={close} aria-label="Закрыть профиль"><X size={22}/></button>
+      <Portrait person={partner}/>
+      <h2 id="partner-name">{partner?.name || 'Партнёр'}</h2>
+      {days !== null && <p><Heart size={16}/> {days.toLocaleString('ru')} {dayLabel(days)} вместе</p>}
+      {birthday && <div className="partner-date">
+        <Cake size={21}/>
+        <span>День рождения<strong>{birthday.date}</strong></span>
+        <b>{birthday.label}</b>
+      </div>}
+      {error && <button className="retry" onClick={refresh}>Повторить загрузку профиля</button>}
+      <div className="pair-actions">
+        <HugButton/>
+        <button onClick={write}><MessageCircle size={19}/>Написать</button>
+      </div>
+      <HugNotice/>
+    </div>
+  </dialog>
+}
+
+export default function Pair({ uid, profile, onNavigate, tab, children }) {
+  const pid = profile?.partner_id
+  const [data, setData] = useState({})
+  const [show, setShow] = useState(false)
+  const [attempt, retry] = useState(0)
+  const refresh = useCallback(() => retry(n => n + 1), [])
+  const hugs = useHugs(uid, pid, profile?.name)
+  useEffect(() => {
+    if (!pid) return
+    let current = true
+    let version = 0
+    async function load() {
+      if (document.hidden) return
+      const request = ++version
+      const [person, couple] = await Promise.all([
+        supabase.from('profiles').select('name,avatar_url,birthday').eq('id',pid).maybeSingle(),
+        supabase.from('couples').select('couple_start_date')
+          .or(`user_a.eq.${uid},user_b.eq.${uid}`).eq('status','active').maybeSingle(),
+      ])
+      if (!current || request !== version) return
+      setData(previous => ({
+        partner:person.error ? previous.partner : person.data,
+        start:couple.error ? previous.start : couple.data?.couple_start_date,
+        error:!!(person.error || couple.error),
+        ready:true,
+      }))
+    }
+    load()
+    window.addEventListener('online',load)
+    document.addEventListener('visibilitychange',load)
+    return () => {
+      current = false
+      window.removeEventListener('online',load)
+      document.removeEventListener('visibilitychange',load)
+    }
+  }, [pid, uid, profile, attempt])
+
+  const openPartner = () => { setShow(true); refresh() }
+  const close = () => setShow(false)
+  return <PairContext.Provider value={{ ...data, start:data.start || profile?.couple_start_date, hugs, openPartner, show, refresh, tab }}>
+    {children}
+    {pid && (show ? <PartnerCard close={close} write={() => {
+      close()
+      if (tab !== 'chat') onNavigate('chat')
+    }}/> : <HugNotice/>)}
+  </PairContext.Provider>
+}

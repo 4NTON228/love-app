@@ -34,17 +34,6 @@
   22% { opacity:1 }
   100% { opacity:0; transform:translate(calc(-50% + var(--x)),var(--y)) rotate(var(--tilt)) scale(1.18) }
 }
-@keyframes comet {
-  0% { opacity:0; transform:rotate(-24deg) translateX(100%) scaleX(.35) }
-  28% { opacity:.95 }
-  75% { opacity:.5 }
-  100% { opacity:0; transform:rotate(-24deg) translateX(-190%) scaleX(1.2) }
-}
-@keyframes glow {
-  0%,100% { opacity:.28; transform:scale(.84) }
-  50% { opacity:.8; transform:scale(1.1) }
-}
-
 @media(prefers-reduced-motion:no-preference) {
   /* Transform only the incoming content. Dialogs and fixed controls keep their own coordinates. */
   .tab-anim { overflow-x:clip; --offset:11px }
@@ -84,15 +73,5 @@
     animation:heart-flight .95s var(--ease-out) both
   }
   .hug-hearts svg:nth-child(even) { color:#fff1f4 }
-  .horizon::after,.horizon::before { content:""; position:absolute; pointer-events:none; z-index:-1 }
-  .horizon::after {
-    width:17%; height:1.5px; top:11%; left:68%; opacity:0; border-radius:100%;
-    background:linear-gradient(90deg,#fffbef,transparent); box-shadow:0 0 6px #fff3;
-    animation:comet 1.15s ease-in-out .7s
-  }
-  .horizon::before {
-    border-radius:50%; width:43%; aspect-ratio:1; left:52%; top:-4%;
-    background:radial-gradient(circle,#fffbe066 12%,#ffeabe26 41%,transparent 71%);
-    animation:glow 5s ease-in-out 2 both
-  }
+
 }

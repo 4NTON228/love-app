@@ -7,8 +7,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(data.title, {
       body: data.body,
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
+      icon: '/love-192.png',
+      badge: '/love-192.png',
       vibrate: [200, 100, 200],
       // Уникальный тег, чтобы уведомления разного типа (сообщение/момент/план)
       // не затирали друг друга, а показывались отдельно.

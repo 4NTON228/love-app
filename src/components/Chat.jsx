@@ -14,7 +14,7 @@ import { messageFields, encryptMessage, safeDecryptWithKeys, isMessageEncrypted 
 const REACTIONS = ['❤️','🔥','😍','😂','👍','💔']
 const VALID_REACTIONS = new Set(REACTIONS)
 const GROUP_DIFF_SECONDS = 121
-const GRAD = 'var(--bubble-mine, linear-gradient(135deg, #C8334A, #8B1A2C))'
+const GRAD = 'var(--bubble-mine, linear-gradient(135deg, #d6d7dc, #8B1A2C))'
 const WAVE_H = [
   3,5,8,6,4,7,11,15,19,22,17,13,8,5,7,12,18,24,28,24,19,14,9,
   6,4,8,13,19,25,30,26,21,16,11,7,5,9,15,21,27,30,25,19,13,8,
@@ -220,7 +220,7 @@ const VideoCircle = memo(function VideoCircle({ url, isMine, time, readAt }) {
       {/* круг */}
       <div style={{
         width: 180, height: 180, borderRadius: '50%', overflow: 'hidden',
-        border: `2.5px solid ${isMine ? '#C8334A' : 'rgba(200,51,74,0.35)'}`,
+        border: `2.5px solid ${isMine ? '#d6d7dc' : 'rgba(194,197,208,0.35)'}`,
         boxShadow: '0 2px 16px rgba(0,0,0,0.22)'
       }}>
         <video
@@ -272,8 +272,8 @@ const VideoCircle = memo(function VideoCircle({ url, isMine, time, readAt }) {
         {isMine && (
           readAt
             ? <svg aria-label="Прочитано" viewBox="0 0 20 9" width="18" height="8" fill="none">
-                <path d="M1 4.5l3 3L11 1" stroke="#abf7ff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
-                <path d="M7 4.5l3 3L17 1" stroke="#abf7ff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
+                <path d="M1 4.5l3 3L11 1" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
+                <path d="M7 4.5l3 3L17 1" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
               </svg>
             : <svg aria-label="Отправлено" viewBox="0 0 20 9" width="18" height="8" fill="none">
                 <path d="M1 4.5l3 3L11 1" stroke="rgba(255,255,255,0.8)" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
@@ -289,7 +289,7 @@ const VoiceMessage = memo(function VoiceMessage({ url, isMine, dark, duration, t
   const [playing, setPlaying]   = useState(false)
   const [progress, setProgress] = useState(0)
   const audioRef = useRef(null)
-  const MUTED_C = dark ? '#8A5060' : '#9A6070'
+  const MUTED_C = dark ? '#abacb3' : '#9A6070'
   const BAR_W = 2, BAR_GAP = 1, BAR_MAX_H = 28
   const svgW = WAVE_H.length * (BAR_W + BAR_GAP)
 
@@ -324,15 +324,15 @@ const VoiceMessage = memo(function VoiceMessage({ url, isMine, dark, duration, t
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10,
       padding: '8px 14px 8px 10px', borderRadius: 18, minWidth: 220,
-      background: isMine ? 'var(--bubble-mine, linear-gradient(135deg, #C8334A, #8B1A2C))' : (dark ? '#1E0A10' : '#fff'),
-      border: isMine ? 'none' : '0.5px solid rgba(200,51,74,0.15)' }}>
+      background: isMine ? 'var(--bubble-mine, linear-gradient(135deg, #d6d7dc, #8B1A2C))' : (dark ? '#17181b' : '#fff'),
+      border: isMine ? 'none' : '0.5px solid rgba(194,197,208,0.15)' }}>
       {/* скрытый audio элемент — нужен для надёжного воспроизведения на iOS */}
       <audio ref={audioRef} src={url} preload="none" style={{ display: 'none' }} />
       <button onClick={toggle} style={{ width: 36, height: 36, borderRadius: '50%',
         border: 'none', cursor: 'pointer', flexShrink: 0,
-        background: isMine ? 'rgba(255,255,255,0.22)' : 'rgba(200,51,74,0.1)',
+        background: isMine ? 'rgba(255,255,255,0.22)' : 'rgba(194,197,208,0.1)',
         display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <svg viewBox="0 0 24 24" width="16" height="16" fill={isMine ? 'white' : '#C8334A'}>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill={isMine ? 'white' : '#d6d7dc'}>
           {playing
             ? <><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></>
             : <polygon points="5,3 19,12 5,21"/>}
@@ -350,8 +350,8 @@ const VoiceMessage = memo(function VoiceMessage({ url, isMine, dark, duration, t
               rx={1}
               fill={
                 progress * WAVE_H.length > i
-                  ? (isMine ? 'rgba(255,255,255,0.92)' : '#C8334A')
-                  : (isMine ? 'rgba(255,255,255,0.30)' : 'rgba(200,51,74,0.22)')
+                  ? (isMine ? 'rgba(255,255,255,0.92)' : '#d6d7dc')
+                  : (isMine ? 'rgba(255,255,255,0.30)' : 'rgba(194,197,208,0.22)')
               }
             />
           ))}
@@ -362,8 +362,8 @@ const VoiceMessage = memo(function VoiceMessage({ url, isMine, dark, duration, t
           {isMine && (
             readAt
               ? <svg aria-label="Прочитано" viewBox="0 0 20 9" width="18" height="8" fill="none">
-                  <path d="M1 4.5l3 3L11 1" stroke="#abf7ff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
-                  <path d="M7 4.5l3 3L17 1" stroke="#abf7ff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
+                  <path d="M1 4.5l3 3L11 1" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
+                  <path d="M7 4.5l3 3L17 1" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
                 </svg>
               : <svg aria-label="Отправлено" viewBox="0 0 20 9" width="18" height="8" fill="none">
                   <path d="M1 4.5l3 3L11 1" stroke="rgba(255,255,255,0.7)" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
@@ -377,12 +377,12 @@ const VoiceMessage = memo(function VoiceMessage({ url, isMine, dark, duration, t
 })
 
 const ReplyPreview = memo(function ReplyPreview({ msg, isMine, dark, uid, partnerName }) {
-  const MUTED_C = dark ? '#8A5060' : '#9A6070'
+  const MUTED_C = dark ? '#abacb3' : '#9A6070'
   return (
     <div style={{ display: 'flex', gap: 6, marginBottom: 5,
-      borderLeft: '3px solid #C8334A', paddingLeft: 8, opacity: 0.82 }}>
+      borderLeft: '3px solid #d6d7dc', paddingLeft: 8, opacity: 0.82 }}>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 11, color: '#C8334A', fontWeight: 600, marginBottom: 1 }}>
+        <div style={{ fontSize: 11, color: '#d6d7dc', fontWeight: 600, marginBottom: 1 }}>
           {msg.user_id === uid ? 'Вы' : (partnerName || 'Партнёр')}
         </div>
         <div style={{ fontSize: 12, color: isMine ? 'rgba(255,255,255,0.72)' : MUTED_C,
@@ -412,17 +412,17 @@ const Reactions = memo(function Reactions({ reactions, uid, onReact, msgId, isMi
           onClick={() => onReact(msgId, emoji)}
           style={{
             background: users.includes(uid)
-              ? 'rgba(200,51,74,0.2)'
+              ? 'rgba(194,197,208,0.2)'
               : (dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'),
             border: users.includes(uid)
-              ? '1px solid rgba(200,51,74,0.5)'
+              ? '1px solid rgba(194,197,208,0.5)'
               : '1px solid transparent',
             borderRadius: 999, padding: '3px 10px', fontSize: 13, cursor: 'pointer',
             display: 'flex', alignItems: 'center', gap: 4,
           }}
         >
           {emoji}
-          <span style={{ fontSize: 11, color: dark ? '#C4909A' : '#9A6070' }}>
+          <span style={{ fontSize: 11, color: dark ? '#bcbec6' : '#9A6070' }}>
             {users.length}
           </span>
         </button>
@@ -438,8 +438,8 @@ const TextBubble = memo(function TextBubble({ msg, isMine, dark, radius, bg, col
       <div style={{
         display: 'inline-flex', alignItems: 'center', gap: 6,
         padding: '8px 12px', background: bg, borderRadius: radius,
-        border: '0.5px solid rgba(200,51,74,0.3)', maxWidth: 'min(73vw,340px)',
-        fontSize: 13, color: dark ? 'rgba(245,232,234,0.5)' : 'rgba(28,10,14,0.45)',
+        border: '0.5px solid rgba(194,197,208,0.3)', maxWidth: 'min(73vw,340px)',
+        fontSize: 13, color: dark ? 'rgba(239,240,244,0.5)' : 'rgba(28,10,14,0.45)',
         fontStyle: 'italic',
       }}>
         🔒 Не удалось расшифровать сообщение
@@ -453,7 +453,7 @@ const TextBubble = memo(function TextBubble({ msg, isMine, dark, radius, bg, col
       background: bg,
       color: color,
       borderRadius: radius,
-      border: isMine ? 'none' : `0.5px solid rgba(200,51,74,0.15)`,
+      border: isMine ? 'none' : `0.5px solid rgba(194,197,208,0.15)`,
       boxShadow: dark ? '0 1px 4px rgba(0,0,0,0.18)' : '0 1px 4px rgba(0,0,0,0.08)',
       fontSize: 15, lineHeight: 1.45,
       wordBreak: 'break-word', whiteSpace: 'pre-wrap',
@@ -491,12 +491,12 @@ const TextBubble = memo(function TextBubble({ msg, isMine, dark, radius, bg, col
         {isMine && (
           msg.read_at
             ? <svg aria-label="Прочитано" viewBox="0 0 20 9" width="20" height="9" fill="none">
-                <path d="M1 4.5l3 3L11 1" stroke="#abf7ff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
-                <path d="M7 4.5l3 3L17 1" stroke="#abf7ff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
+                <path d="M1 4.5l3 3L11 1" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
+                <path d="M7 4.5l3 3L17 1" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
               </svg>
             : <svg aria-label="Отправлено" viewBox="0 0 20 9" width="20" height="9" fill="none">
                 <path d="M1 4.5l3 3L11 1" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
-                <path d="M7 4.5l3 3L17 1" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" opacity="0.4"/>
+                <path d="M7 4.5l3 3L17 1" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" opacity="0"/>
               </svg>
         )}
       </div>
@@ -530,8 +530,8 @@ const Message = memo(function Message({
     ? (isLast ? '18px 18px 4px 18px' : '18px 18px 8px 18px')
     : (isLast ? '18px 18px 18px 4px' : '18px 18px 18px 8px')
 
-  const bubbleBg    = isMine ? 'var(--bubble-mine, linear-gradient(135deg, #C8334A, #8B1A2C))' : (dark ? '#3b2330' : '#FFFFFF')
-  const bubbleColor = isMine ? 'white' : (dark ? '#F5E8EA' : '#1C0A0E')
+  const bubbleBg    = isMine ? 'var(--bubble-mine, linear-gradient(135deg, #d6d7dc, #8B1A2C))' : (dark ? '#202125' : '#FFFFFF')
+  const bubbleColor = isMine ? 'white' : (dark ? '#f6f6f8' : '#1C0A0E')
 
   function startPress(x, y) {
     movedRef.current = false
@@ -594,12 +594,12 @@ const Message = memo(function Message({
           position: 'absolute', top: '50%', transform: 'translateY(-50%)',
           [isMine ? 'right' : 'left']: Math.abs(swipeDx) + 6,
           width: 26, height: 26, borderRadius: '50%',
-          background: 'rgba(200,51,74,0.18)',
+          background: 'rgba(194,197,208,0.18)',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           opacity: Math.min(Math.abs(swipeDx) / 55, 1),
           pointerEvents: 'none', zIndex: 1,
         }}>
-          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#C8334A" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#d6d7dc" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
             <polyline points="9 17 4 12 9 7"/><line x1="20" y1="12" x2="4" y2="12"/>
           </svg>
         </div>
@@ -627,8 +627,8 @@ const Message = memo(function Message({
             {replyData && (
               <div style={{
                 padding: '7px 12px', borderRadius: 14, maxWidth: 220,
-                background: isMine ? 'linear-gradient(135deg,#C8334A,#8B1A2C)' : (dark ? '#1E0A10' : '#fff'),
-                border: isMine ? 'none' : '0.5px solid rgba(200,51,74,0.15)',
+                background: isMine ? 'linear-gradient(135deg,#d6d7dc,#8B1A2C)' : (dark ? '#17181b' : '#fff'),
+                border: isMine ? 'none' : '0.5px solid rgba(194,197,208,0.15)',
               }}>
                 <ReplyPreview msg={replyData} isMine={isMine} dark={dark} uid={uid} partnerName={partnerName} />
               </div>
@@ -640,8 +640,8 @@ const Message = memo(function Message({
             {replyData && (
               <div style={{
                 padding: '7px 12px', borderRadius: 14, maxWidth: 240,
-                background: isMine ? 'linear-gradient(135deg,#C8334A,#8B1A2C)' : (dark ? '#1E0A10' : '#fff'),
-                border: isMine ? 'none' : '0.5px solid rgba(200,51,74,0.15)',
+                background: isMine ? 'linear-gradient(135deg,#d6d7dc,#8B1A2C)' : (dark ? '#17181b' : '#fff'),
+                border: isMine ? 'none' : '0.5px solid rgba(194,197,208,0.15)',
               }}>
                 <ReplyPreview msg={replyData} isMine={isMine} dark={dark} uid={uid} partnerName={partnerName} />
               </div>
@@ -697,9 +697,9 @@ const PhotoLightbox = memo(function PhotoLightbox({ url, onClose }) {
 const ContextMenu = memo(function ContextMenu({ menu, favorite, onFavorite, dark, onClose, onEdit, onDelete, onPin, onCopy: _onCopy, onReply, onReact }) {
   if (!menu) return null
 
-  const menuBg    = dark ? '#1E0A10' : '#fff'
-  const menuColor = dark ? '#F5E8EA' : '#1C0A0E'
-  const divColor  = dark ? 'rgba(232,85,106,0.1)' : 'rgba(200,51,74,0.08)'
+  const menuBg    = dark ? '#17181b' : '#fff'
+  const menuColor = dark ? '#f6f6f8' : '#1C0A0E'
+  const divColor  = dark ? 'rgba(203,206,214,0.1)' : 'rgba(194,197,208,0.08)'
 
   const btnStyle = {
     width: '100%', padding: '13px 18px',
@@ -710,7 +710,7 @@ const ContextMenu = memo(function ContextMenu({ menu, favorite, onFavorite, dark
   }
 
   const Icon = ({ d, stroke }) => (
-    <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke={stroke || '#C8334A'} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+    <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke={stroke || '#d6d7dc'} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
       <path d={d} />
     </svg>
   )
@@ -731,8 +731,8 @@ const ContextMenu = memo(function ContextMenu({ menu, favorite, onFavorite, dark
         minWidth: 252,
         maxWidth: 'calc(100vw - 48px)',
         boxShadow: dark
-          ? '0 16px 56px rgba(0,0,0,0.6), 0 0 0 0.5px rgba(232,85,106,0.18)'
-          : '0 16px 56px rgba(0,0,0,0.18), 0 0 0 0.5px rgba(200,51,74,0.12)',
+          ? '0 16px 56px rgba(0,0,0,0.6), 0 0 0 0.5px rgba(203,206,214,0.18)'
+          : '0 16px 56px rgba(0,0,0,0.18), 0 0 0 0.5px rgba(194,197,208,0.12)',
         animation: 'ctxIn 0.18s cubic-bezier(0.34,1.56,0.64,1) both'
       }}>
         {/* Реакции */}
@@ -803,10 +803,10 @@ const SearchOverlay = memo(function SearchOverlay({ messages, favorites, dark, o
   const [idx, setIdx]     = useState(0)
   const [savedOnly, setSavedOnly] = useState(false)
 
-  const SURF_S  = dark ? '#1E0A10' : '#FFFFFF'
-  const INK_S   = dark ? '#F5E8EA' : '#1C0A0E'
-  const MUTED_S = dark ? '#8A5060' : '#9A6070'
-  const BDR_S   = dark ? 'rgba(232,85,106,0.18)' : 'rgba(200,51,74,0.13)'
+  const SURF_S  = dark ? '#17181b' : '#FFFFFF'
+  const INK_S   = dark ? '#f6f6f8' : '#1C0A0E'
+  const MUTED_S = dark ? '#abacb3' : '#9A6070'
+  const BDR_S   = dark ? 'rgba(203,206,214,0.18)' : 'rgba(194,197,208,0.13)'
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -835,7 +835,7 @@ const SearchOverlay = memo(function SearchOverlay({ messages, favorites, dark, o
     if (!text || !query.trim()) return text || ''
     const safe = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     return text.split(new RegExp('(' + safe + ')', 'gi')).map((part, i) =>
-      i % 2 ? <mark key={i} style={{ background: '#ffcbcf', borderRadius: 3 }}>{part}</mark> : part)
+      i % 2 ? <mark key={i} style={{ background: '#f2f2f3', borderRadius: 3 }}>{part}</mark> : part)
   }
 
   return (
@@ -843,7 +843,7 @@ const SearchOverlay = memo(function SearchOverlay({ messages, favorites, dark, o
       <div style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 10,
         borderBottom: `0.5px solid ${BDR_S}`, flexShrink: 0 }}>
         <button onClick={onClose} style={{ background: 'none', border: 'none',
-          cursor: 'pointer', color: '#C8334A', fontSize: 22, lineHeight: 1, padding: '2px 4px' }}>←</button>
+          cursor: 'pointer', color: '#d6d7dc', fontSize: 22, lineHeight: 1, padding: '2px 4px' }}>←</button>
         <input autoFocus value={query} onChange={e => { setQuery(e.target.value); setIdx(0) }}
           placeholder="Поиск по сообщениям..."
           style={{ flex: 1, minWidth: 0, border: 'none', background: 'none', fontSize: 16,
@@ -852,15 +852,15 @@ const SearchOverlay = memo(function SearchOverlay({ messages, favorites, dark, o
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
             <span style={{ fontSize: 12, color: MUTED_S }}>{idx + 1}/{results.length}</span>
             <button onClick={() => goTo(Math.max(0, idx - 1))}
-              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#C8334A', fontSize: 18 }}>↑</button>
+              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#d6d7dc', fontSize: 18 }}>↑</button>
             <button onClick={() => goTo(Math.min(results.length - 1, idx + 1))}
-              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#C8334A', fontSize: 18 }}>↓</button>
+              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#d6d7dc', fontSize: 18 }}>↓</button>
           </div>
         )}
       </div>
       <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', gap: 8 }}>
         <button aria-pressed={savedOnly} onClick={() => { setSavedOnly(!savedOnly); setIdx(0) }}
-          style={{ padding: '9px 14px', borderRadius: 20, color: savedOnly ? 'white' : INK_S, background: savedOnly ? GRAD : 'transparent', border: '1px solid #d94665' }}>
+          style={{ padding: '9px 14px', borderRadius: 20, color: savedOnly ? 'white' : INK_S, background: savedOnly ? GRAD : 'transparent', border: '1px solid #57585c' }}>
           ★ Избранное
         </button>
         {!allLoaded && <button onClick={loadMore} disabled={loadingMore} style={{ border: 0, color: INK_S, background: 'none' }}>
@@ -876,8 +876,8 @@ const SearchOverlay = memo(function SearchOverlay({ messages, favorites, dark, o
         {results.map((msg, i) => (
           <div key={msg.id} onClick={() => { goTo(i); onClose() }} style={{
             padding: '10px 16px', borderBottom: `0.5px solid ${BDR_S}`,
-            background: i === idx ? 'rgba(200,51,74,0.08)' : 'none', cursor: 'pointer' }}>
-            <div style={{ fontSize: 11, color: '#C8334A', marginBottom: 3 }}>{fmtDateSep(msg.created_at)}</div>
+            background: i === idx ? 'rgba(194,197,208,0.08)' : 'none', cursor: 'pointer' }}>
+            <div style={{ fontSize: 11, color: '#d6d7dc', marginBottom: 3 }}>{fmtDateSep(msg.created_at)}</div>
             <div style={{ fontSize: 14, color: INK_S, overflowWrap: 'anywhere' }}>
               {highlight(msg.text || (msg.photo_url ? 'Фото' : msg.is_voice ? 'Аудио' : msg.is_video_circle ? 'Видео' : 'Сообщение'))}
             </div>
@@ -890,7 +890,7 @@ const SearchOverlay = memo(function SearchOverlay({ messages, favorites, dark, o
 
 /* ─────────────────────────────────────────────────────────────────────────────
  * CHAT */
-export default function Chat({ session, profile, darkMode }) {
+export default function Chat({ session, profile, darkMode, onNavigate }) {
   const [messages, setMessages] = useState([])
   const [partner, setPartner] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -987,13 +987,12 @@ export default function Chat({ session, profile, darkMode }) {
   // ─────────────────────────────────────────────────────────────────────────────
 
   const dark = darkMode
-  const BG = dark ? '#200A10' : '#FBF0F2'
-  const SURF = dark ? '#1E0A10' : '#FFFFFF'
-  const INK = dark ? '#F5E8EA' : '#1C0A0E'
-  const MUTED = dark ? '#D8AEBB' : '#845967'
-  const BDR = dark ? 'rgba(232,85,106,0.18)' : 'rgba(200,51,74,0.13)'
-  const ROSE = 'var(--rose, #C8334A)'
-  const GRAD = 'var(--bubble-mine, linear-gradient(135deg, #C8334A, #8B1A2C))'
+  const SURF = dark ? '#17181b' : '#FFFFFF'
+  const INK = dark ? '#f6f6f8' : '#1C0A0E'
+  const MUTED = dark ? '#acafb8' : '#845967'
+  const BDR = dark ? 'rgba(203,206,214,0.18)' : 'rgba(194,197,208,0.13)'
+  const ROSE = 'var(--rose, #d6d7dc)'
+  const GRAD = 'var(--bubble-mine, linear-gradient(135deg, #d6d7dc, #8B1A2C))'
   const uid = session?.user?.id
   const pid = profile?.partner_id
   const favId = ['love.saved', uid, pid].join('.')
@@ -1080,13 +1079,15 @@ export default function Chat({ session, profile, darkMode }) {
     const app = listRef.current?.closest('.app')
     if (!app) return
     const adjust = () => {
+      const list = listRef.current
+      if (!list) return
       const keyboard = viewport && window.innerHeight - viewport.height > 100 && viewport.scale === 1
       app.classList.toggle('chat-keyboard', !!keyboard)
       if (keyboard) {
         app.style.setProperty('--chat-height', viewport.height + 'px')
         app.style.setProperty('--chat-top', viewport.offsetTop + 'px')
       }
-      if (atBottom.current) listRef.current.scrollTop = listRef.current.scrollHeight
+      if (atBottom.current) list.scrollTop = list.scrollHeight
     }
     const observer = new ResizeObserver(adjust)
     observer.observe(listRef.current)
@@ -1663,33 +1664,13 @@ export default function Chat({ session, profile, darkMode }) {
   const partnerName = partner?.name || (pid ? 'Партнёр' : 'Партнёр не подключён')
   const partnerAvatar = partner?.avatar_url
 
-  if (loading) {
-    return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', background: BG }}>
-        <div style={{ animation: 'heartbeat 1.4s ease-in-out infinite' }}>
-          <svg viewBox="0 0 60 56" width="64" height="60" fill="none">
-            <path d="M30 52C30 52 3 35 3 16C3 8 9.5 2 18 2C22.5 2 26.5 4.5 30 9C33.5 4.5 37.5 2 42 2C50.5 2 57 8 57 16C57 35 30 52 30 52Z" fill="url(#grad)" />
-            <defs><linearGradient id="grad" x1="0" y1="0" x2="60" y2="56"><stop offset="0%" stopColor="#E8556A" /><stop offset="100%" stopColor="#C8334A" /></linearGradient></defs>
-          </svg>
-        </div>
-      </div>
-    )
-  }
-
-  if (!pid) {
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-        height: '100%', background: BG, padding: '40px 32px', textAlign: 'center', gap: 16 }}>
-        <div style={{ fontSize: 56 }}>💬</div>
-        <div style={{ fontFamily: "'Cormorant Garamond', serif", fontSize: 22, fontWeight: 600, color: INK }}>
-          Партнёр не подключён
-        </div>
-        <div style={{ fontSize: 14, color: MUTED, lineHeight: 1.5 }}>
-          Пригласите партнёра через настройки, чтобы начать общение
-        </div>
-      </div>
-    )
-  }
+  if (loading) return <div className="launch">Загружаем чат…</div>
+  if (!pid) return <div className="chat-room"><div className="chat-welcome">
+    <div><Mail size={30}/></div>
+    <h2>Чат для двоих</h2>
+    <p>Поделитесь приглашением из профиля.</p>
+    <button onClick={() => onNavigate('settings')}>Пригласить партнёра</button>
+  </div></div>
 
   return (
     <div className="chat-room">
@@ -1700,7 +1681,7 @@ export default function Chat({ session, profile, darkMode }) {
             <strong>{partnerName}</strong>
             {roomKey && <Lock size={13} aria-label="Сквозное шифрование"/>}
           </div>
-          <div className="chat-presence" style={{ color: (partnerTyping || partnerRecording || isOnline(partnerLastSeen)) ? (dark ? '#78d1b3' : '#177354') : MUTED }}>
+          <div className="chat-presence" style={{ color: (partnerTyping || partnerRecording || isOnline(partnerLastSeen)) ? (dark ? '#d2d3d8' : '#177354') : MUTED }}>
             {partnerRecording === 'voice' ? 'записывает голосовое...'
               : partnerRecording === 'video' ? 'записывает кружочек...'
               : partnerTyping ? 'печатает...'
@@ -1712,8 +1693,8 @@ export default function Chat({ session, profile, darkMode }) {
 
       {pinnedMsg && (
         <div style={{
-          flexShrink: 0, background: dark ? 'rgba(200,51,74,0.1)' : 'rgba(200,51,74,0.05)',
-          borderBottom: `0.5px solid rgba(200,51,74,0.12)`, padding: '8px 16px',
+          flexShrink: 0, background: dark ? 'rgba(194,197,208,0.1)' : 'rgba(194,197,208,0.05)',
+          borderBottom: `0.5px solid rgba(194,197,208,0.12)`, padding: '8px 16px',
           display: 'flex', alignItems: 'center', gap: 10
         }}>
           <div style={{ width: 3, height: 36, background: ROSE, borderRadius: 3, flexShrink: 0 }} />
@@ -1739,10 +1720,8 @@ export default function Chat({ session, profile, darkMode }) {
         {messages.length === 0 ? !loadError && (
           <div className="chat-welcome">
             <div><Mail size={35} strokeWidth={1.5}/></div>
-            <h2>Только для двоих</h2>
-            <p>Начните с пары тёплых слов</p>
-            {['Как прошёл твой день?', 'Думаю о тебе ❤️', 'Устроим свидание?'].map(text =>
-              <button key={text} onClick={() => {setNewText(text); inputRef.current?.focus()}} disabled={!!newText || sending}>{text}</button>)}
+            <h2>Начните диалог</h2>
+            <p>Здесь появятся ваши сообщения.</p>
           </div>
         ) : messages.map((msg, i) => {
           const prevMsg = messages[i - 1]
@@ -1800,7 +1779,7 @@ export default function Chat({ session, profile, darkMode }) {
           style={{
             position: 'absolute', bottom: 80, right: 14,
             width: 38, height: 38, borderRadius: '50%',
-            background: dark ? '#1E0A10' : '#fff', border: `0.5px solid ${BDR}`,
+            background: dark ? '#17181b' : '#fff', border: `0.5px solid ${BDR}`,
             boxShadow: '0 2px 12px rgba(0,0,0,0.15)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             cursor: 'pointer', zIndex: 15
@@ -1865,8 +1844,8 @@ export default function Chat({ session, profile, darkMode }) {
 
       {editingId && (
         <div style={{
-          flexShrink: 0, padding: '8px 14px', background: dark ? 'rgba(200,51,74,0.1)' : 'rgba(200,51,74,0.06)',
-          borderTop: `0.5px solid rgba(200,51,74,0.15)`, display: 'flex', alignItems: 'center', gap: 10
+          flexShrink: 0, padding: '8px 14px', background: dark ? 'rgba(194,197,208,0.1)' : 'rgba(194,197,208,0.06)',
+          borderTop: `0.5px solid rgba(194,197,208,0.15)`, display: 'flex', alignItems: 'center', gap: 10
         }}>
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke={ROSE} strokeLinecap="round" strokeLinejoin="round">
             <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/>
@@ -1890,8 +1869,8 @@ export default function Chat({ session, profile, darkMode }) {
 
       {recording && (
         <div style={{
-          flexShrink: 0, background: dark ? '#1A0810' : '#fff0f3',
-          borderBottom: `0.5px solid rgba(200,51,74,0.15)`,
+          flexShrink: 0, background: dark ? '#141518' : '#fff0f3',
+          borderBottom: `0.5px solid rgba(194,197,208,0.15)`,
           padding: '8px 16px', display: 'flex', alignItems: 'center', gap: 12
         }}>
           <div style={{ width: 64, height: 64, borderRadius: '50%', overflow: 'hidden',
@@ -1917,7 +1896,7 @@ export default function Chat({ session, profile, darkMode }) {
           <button onClick={stopRecord} style={{
             width: 40, height: 40, borderRadius: '50%', border: 'none', cursor: 'pointer',
             background: GRAD, display: 'flex', alignItems: 'center', justifyContent: 'center',
-            boxShadow: '0 2px 10px rgba(200,51,74,0.4)'
+            boxShadow: '0 2px 10px rgba(194,197,208,0.4)'
           }}>
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="white" strokeWidth="2.5">
               <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
@@ -1928,8 +1907,8 @@ export default function Chat({ session, profile, darkMode }) {
 
       {voiceRec && (
         <div style={{
-          flexShrink: 0, background: dark ? '#1A0810' : '#fff0f3',
-          borderBottom: `0.5px solid rgba(200,51,74,0.15)`,
+          flexShrink: 0, background: dark ? '#141518' : '#fff0f3',
+          borderBottom: `0.5px solid rgba(194,197,208,0.15)`,
           padding: '10px 16px', display: 'flex', alignItems: 'center', gap: 12
         }}>
           <div style={{ width: 36, height: 36, borderRadius: '50%', background: GRAD, flexShrink: 0,
@@ -1958,7 +1937,7 @@ export default function Chat({ session, profile, darkMode }) {
           <button onClick={stopVoice} style={{
             width: 40, height: 40, borderRadius: '50%', border: 'none', cursor: 'pointer',
             background: GRAD, display: 'flex', alignItems: 'center', justifyContent: 'center',
-            boxShadow: '0 2px 10px rgba(200,51,74,0.4)'
+            boxShadow: '0 2px 10px rgba(194,197,208,0.4)'
           }}>
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="white" strokeWidth="2.5">
               <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
@@ -2007,8 +1986,8 @@ export default function Chat({ session, profile, darkMode }) {
           50% { opacity: 0.5; transform: scale(1.1); }
         }
         @keyframes glow {
-          0%, 100% { box-shadow: 0 0 0 0 rgba(200,51,74,0.4); }
-          50% { box-shadow: 0 0 0 8px rgba(200,51,74,0); }
+          0%, 100% { box-shadow: 0 0 0 0 rgba(194,197,208,0.4); }
+          50% { box-shadow: 0 0 0 8px rgba(194,197,208,0); }
         }
         @keyframes heartbeat {
           0%,100%{transform:scale(1)} 15%{transform:scale(1.3)} 30%{transform:scale(1.05)} 45%{transform:scale(1.2)}

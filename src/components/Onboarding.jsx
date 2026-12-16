@@ -1,3 +1,4 @@
+import Brand from './Brand'
 /**
  * Onboarding — многошаговый мастер настройки профиля
  * Показывается при первом входе (profile.onboarding_done = false)
@@ -28,7 +29,7 @@ function StepDots({ step }) {
           width: i === step ? 24 : 8,
           height: 8,
           borderRadius: 99,
-          background: i <= step ? '#C8334A' : 'rgba(200,51,74,0.15)',
+          background: i <= step ? '#eeeef1' : 'rgba(209,212,220,0.15)',
           transition: 'all 0.3s',
         }} />
       ))}
@@ -44,10 +45,10 @@ function NextBtn({ onClick, label = 'Далее', disabled = false, loading = fa
       disabled={disabled || loading}
       style={{
         width: '100%', padding: '15px', border: 'none', borderRadius: 16,
-        background: disabled ? 'rgba(200,51,74,0.2)' : 'linear-gradient(135deg,#C8334A,#8B1A2C)',
-        color: disabled ? 'rgba(200,51,74,0.5)' : 'white',
+        background: disabled ? 'rgba(209,212,220,0.2)' : 'var(--gradient)',
+        color: disabled ? 'rgba(209,212,220,0.5)' : 'white',
         fontSize: 16, fontWeight: 700, cursor: disabled ? 'not-allowed' : 'pointer',
-        boxShadow: disabled ? 'none' : '0 6px 24px rgba(200,51,74,0.35)',
+        boxShadow: disabled ? 'none' : 'none',
         transition: 'all 0.2s',
       }}
     >
@@ -59,31 +60,11 @@ function NextBtn({ onClick, label = 'Далее', disabled = false, loading = fa
 /* ── Шаг 1: Приветствие ── */
 function StepWelcome({ onNext, onSignOut }) {
   return (
-    <div style={{ textAlign: 'center', paddingTop: 40 }}>
-      <div style={{ fontSize: 80, marginBottom: 24, animation: 'heartbeat 1.5s ease-in-out infinite' }}>
-        <svg viewBox="0 0 60 56" width="90" height="84" fill="none" style={{ display: 'inline-block' }}>
-          <path d="M30 52C30 52 3 35 3 16C3 8 9.5 2 18 2C22.5 2 26.5 4.5 30 9C33.5 4.5 37.5 2 42 2C50.5 2 57 8 57 16C57 35 30 52 30 52Z"
-            fill="url(#wlcGrad)" />
-          <defs>
-            <linearGradient id="wlcGrad" x1="0" y1="0" x2="60" y2="56" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#E8556A"/>
-              <stop offset="100%" stopColor="#C8334A"/>
-            </linearGradient>
-          </defs>
-        </svg>
-      </div>
-      <h1 style={{
-        fontFamily: 'var(--font-display)', fontSize: 36, fontStyle: 'italic',
-        color: '#C8334A', marginBottom: 12,
-      }}>Добро пожаловать!</h1>
-      <p style={{
-        fontSize: 16, color: 'var(--text-muted)', lineHeight: 1.6,
-        marginBottom: 40, maxWidth: 280, margin: '0 auto 40px',
-      }}>
-        Love App — личное пространство для вас двоих.<br />
-        Давай настроим всё за пару минут.
-      </p>
-      <NextBtn onClick={onNext} label="Начать →" />
+    <div>
+      <div className="auth-logo-wrap"><Brand/></div>
+      <h1>Добро пожаловать</h1>
+      <p>Заполни профиль и пригласи партнёра. Даты можно добавить позже.</p>
+      <NextBtn onClick={onNext} label="Начать" />
       <button onClick={onSignOut} style={{
         marginTop: 20, background: 'none', border: 'none',
         color: 'var(--text-muted, #9A6070)', fontSize: 13,
@@ -137,28 +118,28 @@ function StepProfile({ value, onChange, onNext }) {
           onClick={() => fileRef.current?.click()}
           style={{
             width: 100, height: 100, borderRadius: '50%', cursor: 'pointer',
-            background: avatarPreview ? 'none' : 'linear-gradient(135deg,#FBF0F2,#F2D0D6)',
-            border: '3px solid rgba(200,51,74,0.2)',
+            background: avatarPreview ? 'none' : 'var(--surface-2)',
+            border: '3px solid rgba(209,212,220,0.2)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             overflow: 'hidden', position: 'relative',
-            boxShadow: '0 4px 20px rgba(200,51,74,0.15)',
+            boxShadow: '0 4px 20px rgba(209,212,220,0.15)',
           }}
         >
           {avatarPreview
             ? <img src={avatarPreview} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
             : (
               <div style={{ textAlign: 'center' }}>
-                <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="#C8334A" strokeWidth="1.5">
+                <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="#eeeef1" strokeWidth="1.5">
                   <path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/>
                   <circle cx="12" cy="13" r="4"/>
                 </svg>
-                <div style={{ fontSize: 10, color: '#C8334A', marginTop: 2 }}>Фото</div>
+                <div style={{ fontSize: 10, color: '#eeeef1', marginTop: 2 }}>Фото</div>
               </div>
             )
           }
           {uploading && (
             <div style={{
-              position: 'absolute', inset: 0, background: 'rgba(200,51,74,0.5)',
+              position: 'absolute', inset: 0, background: 'rgba(209,212,220,0.5)',
               display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%',
             }}>
               <div style={{ width: 20, height: 20, border: '2px solid white', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
@@ -180,7 +161,7 @@ function StepProfile({ value, onChange, onNext }) {
           onChange={e => onChange({ ...value, name: e.target.value })}
           style={{
             width: '100%', padding: '13px 16px', borderRadius: 14,
-            border: '1.5px solid rgba(200,51,74,0.15)',
+            border: '1.5px solid rgba(209,212,220,0.15)',
             background: 'var(--surface-2, #FDF5F6)',
             fontSize: 16, color: 'var(--text)', outline: 'none',
           }}
@@ -211,7 +192,7 @@ function StepBirthday({ value, onChange, onNext, onSkip }) {
           max={new Date().toISOString().split('T')[0]}
           style={{
             width: '100%', padding: '14px 16px', borderRadius: 14,
-            border: '1.5px solid rgba(200,51,74,0.15)',
+            border: '1.5px solid rgba(209,212,220,0.15)',
             background: 'var(--surface-2, #FDF5F6)',
             fontSize: 16, color: 'var(--text)', outline: 'none',
           }}
@@ -248,7 +229,7 @@ function StepRelationship({ value, onChange, onNext, onSkip }) {
           max={new Date().toISOString().split('T')[0]}
           style={{
             width: '100%', padding: '14px 16px', borderRadius: 14,
-            border: '1.5px solid rgba(200,51,74,0.15)',
+            border: '1.5px solid rgba(209,212,220,0.15)',
             background: 'var(--surface-2, #FDF5F6)',
             fontSize: 16, color: 'var(--text)', outline: 'none',
           }}
@@ -257,8 +238,8 @@ function StepRelationship({ value, onChange, onNext, onSkip }) {
 
       {value && (
         <div style={{
-          background: 'rgba(200,51,74,0.06)', borderRadius: 14, padding: '14px 16px',
-          fontSize: 14, color: '#C8334A', textAlign: 'center', marginBottom: 20,
+          background: 'rgba(209,212,220,0.06)', borderRadius: 14, padding: '14px 16px',
+          fontSize: 14, color: '#eeeef1', textAlign: 'center', marginBottom: 20,
         }}>
           {Math.floor((new Date() - new Date(value)) / 86400000)} дней вместе
         </div>
@@ -326,8 +307,8 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
   useEffect(() => {
     if (!inviteCode) return
     QRCode.toDataURL(inviteLink, {
-      width: 220, margin: 1,
-      color: { dark: '#C8334A', light: '#FDF5F6' },
+      width: 220, margin: 4,
+      color: { dark: '#111114', light: '#FFFFFF' },
     }).then(setQrUrl)
   }, [inviteCode, inviteLink])
 
@@ -368,7 +349,7 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
       <div style={{ textAlign: 'center', paddingTop: 60 }}>
         <div style={{
           width: 48, height: 48, margin: '0 auto 24px',
-          border: '3px solid rgba(200,51,74,0.2)', borderTopColor: '#C8334A',
+          border: '3px solid rgba(209,212,220,0.2)', borderTopColor: '#eeeef1',
           borderRadius: '50%', animation: 'spin 0.8s linear infinite',
         }} />
         <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 24, color: 'var(--text)', marginBottom: 8 }}>
@@ -385,7 +366,7 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
       <div style={{ textAlign: 'center', paddingTop: 20 }}>
         <div style={{ marginBottom: 16 }}>
           <svg viewBox="0 0 60 56" width="70" height="65" fill="none">
-            <path d="M30 52C30 52 3 35 3 16C3 8 9.5 2 18 2C22.5 2 26.5 4.5 30 9C33.5 4.5 37.5 2 42 2C50.5 2 57 8 57 16C57 35 30 52 30 52Z" fill="#C8334A"/>
+            <path d="M30 52C30 52 3 35 3 16C3 8 9.5 2 18 2C22.5 2 26.5 4.5 30 9C33.5 4.5 37.5 2 42 2C50.5 2 57 8 57 16C57 35 30 52 30 52Z" fill="#eeeef1"/>
           </svg>
         </div>
         <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 26, color: 'var(--text)', marginBottom: 8 }}>
@@ -398,9 +379,9 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
               Партнёр предложил дату начала отношений:
             </p>
             <div style={{
-              background: 'rgba(200,51,74,0.06)', border: '1px solid rgba(200,51,74,0.15)',
+              background: 'rgba(209,212,220,0.06)', border: '1px solid rgba(209,212,220,0.15)',
               borderRadius: 14, padding: '14px 20px', marginBottom: 16, display: 'inline-block',
-              fontFamily: 'var(--font-display)', fontSize: 20, color: '#C8334A',
+              fontFamily: 'var(--font-display)', fontSize: 20, color: '#eeeef1',
             }}>
               {new Date(proposed + 'T00:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })}
             </div>
@@ -414,7 +395,7 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
                   max={new Date().toISOString().slice(0, 10)}
                   style={{
                     width: '100%', padding: '12px 14px', borderRadius: 12,
-                    border: '1.5px solid rgba(200,51,74,0.2)',
+                    border: '1.5px solid rgba(209,212,220,0.2)',
                     background: 'var(--surface-2, #FDF5F6)',
                     fontSize: 15, color: 'var(--text)', outline: 'none', marginBottom: 10,
                   }}
@@ -430,7 +411,7 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
               <div>
                 <button onClick={() => setEditingDate(true)} style={{
                   background: 'none', border: 'none',
-                  color: 'rgba(200,51,74,0.7)', fontSize: 13,
+                  color: 'rgba(209,212,220,0.7)', fontSize: 13,
                   cursor: 'pointer', textDecoration: 'underline', marginBottom: 16,
                 }}>
                   Изменить дату
@@ -463,9 +444,9 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
           onClick={() => setAutoRetry(k => k + 1)}
           style={{
             width: '100%', padding: '13px', border: 'none', borderRadius: 16,
-            background: 'linear-gradient(135deg,#C8334A,#8B1A2C)',
+            background: 'var(--gradient)',
             color: 'white', fontSize: 16, fontWeight: 700, cursor: 'pointer',
-            boxShadow: '0 6px 24px rgba(200,51,74,0.35)', marginBottom: 12,
+            boxShadow: 'none', marginBottom: 12,
           }}
         >
           Попробовать снова
@@ -485,7 +466,7 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
       <div style={{ textAlign: 'center', paddingTop: 20 }}>
         <div style={{ fontSize: 60, marginBottom: 16 }}>
           <svg viewBox="0 0 60 56" width="70" height="65" fill="none">
-            <path d="M30 52C30 52 3 35 3 16C3 8 9.5 2 18 2C22.5 2 26.5 4.5 30 9C33.5 4.5 37.5 2 42 2C50.5 2 57 8 57 16C57 35 30 52 30 52Z" fill="#C8334A"/>
+            <path d="M30 52C30 52 3 35 3 16C3 8 9.5 2 18 2C22.5 2 26.5 4.5 30 9C33.5 4.5 37.5 2 42 2C50.5 2 57 8 57 16C57 35 30 52 30 52Z" fill="#eeeef1"/>
           </svg>
         </div>
         <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 26, color: 'var(--text)', marginBottom: 8 }}>
@@ -508,7 +489,7 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
 
       {/* Переключатель */}
       <div style={{
-        display: 'flex', gap: 0, background: 'rgba(200,51,74,0.07)',
+        display: 'flex', gap: 0, background: 'rgba(209,212,220,0.07)',
         borderRadius: 12, padding: 3, marginBottom: 24,
       }}>
         {[['invite', 'Моя ссылка'], ['enter', 'Ввести код']].map(([m, l]) => (
@@ -516,10 +497,10 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
             onClick={() => { setMode(m); setError(null); setFoundPartner(null) }}
             style={{
               flex: 1, padding: '9px 0', border: 'none', borderRadius: 10,
-              background: mode === m ? 'white' : 'transparent',
-              color: mode === m ? '#C8334A' : 'var(--text-muted)',
+              background: mode === m ? '#37383e' : 'transparent',
+              color: mode === m ? '#eeeef1' : 'var(--text-muted)',
               fontWeight: mode === m ? 700 : 400, fontSize: 14, cursor: 'pointer',
-              boxShadow: mode === m ? '0 2px 8px rgba(200,51,74,0.1)' : 'none',
+              boxShadow: mode === m ? '0 2px 8px rgba(209,212,220,0.1)' : 'none',
               transition: 'all 0.2s',
             }}
           >{l}</button>
@@ -538,15 +519,15 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
           <div style={{
             background: 'var(--surface-2, #FDF5F6)', borderRadius: 14,
             padding: '12px 14px', marginBottom: 12, wordBreak: 'break-all',
-            fontSize: 13, color: 'var(--text-muted)', border: '1px solid rgba(200,51,74,0.1)',
+            fontSize: 13, color: 'var(--text-muted)', border: '1px solid rgba(209,212,220,0.1)',
           }}>
             {inviteLink}
           </div>
 
           <button onClick={copyLink} style={{
-            width: '100%', padding: '13px', border: '1.5px solid rgba(200,51,74,0.25)',
-            borderRadius: 14, background: copied ? 'rgba(200,51,74,0.08)' : 'white',
-            color: '#C8334A', fontSize: 15, fontWeight: 600, cursor: 'pointer',
+            width: '100%', padding: '13px', border: '1.5px solid rgba(209,212,220,0.25)',
+            borderRadius: 14, background: copied ? 'rgba(209,212,220,0.08)' : '#25262b',
+            color: '#eeeef1', fontSize: 15, fontWeight: 600, cursor: 'pointer',
             marginBottom: 10, transition: 'all 0.2s',
           }}>
             {copied ? '✓ Скопировано!' : 'Скопировать ссылку'}
@@ -555,7 +536,7 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
           {navigator.share && (
             <button onClick={() => navigator.share({ title: 'Love App', url: inviteLink })} style={{
               width: '100%', padding: '13px', border: 'none', borderRadius: 14,
-              background: 'linear-gradient(135deg,#C8334A,#8B1A2C)',
+              background: 'var(--gradient)',
               color: 'white', fontSize: 15, fontWeight: 600, cursor: 'pointer',
               marginBottom: 10,
             }}>
@@ -582,7 +563,7 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
               maxLength={8}
               style={{
                 width: '100%', padding: '14px 16px', borderRadius: 14,
-                border: '1.5px solid rgba(200,51,74,0.2)',
+                border: '1.5px solid rgba(209,212,220,0.2)',
                 background: 'var(--surface-2, #FDF5F6)',
                 fontSize: 18, letterSpacing: 3, textAlign: 'center',
                 color: 'var(--text)', outline: 'none',
@@ -592,8 +573,8 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
 
           <button onClick={searchPartner} disabled={code.length < 4 || searching} style={{
             width: '100%', padding: 13, borderRadius: 14, border: 'none',
-            background: code.length >= 4 ? 'rgba(200,51,74,0.1)' : 'rgba(0,0,0,0.04)',
-            color: code.length >= 4 ? '#C8334A' : 'var(--text-muted)',
+            background: code.length >= 4 ? 'rgba(209,212,220,0.1)' : 'rgba(0,0,0,0.04)',
+            color: code.length >= 4 ? '#eeeef1' : 'var(--text-muted)',
             fontSize: 15, fontWeight: 600, cursor: code.length >= 4 ? 'pointer' : 'default',
             marginBottom: 16,
           }}>
@@ -608,28 +589,28 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
 
           {foundPartner && (
             <div style={{
-              background: 'rgba(200,51,74,0.06)', borderRadius: 16, padding: '16px',
-              border: '1.5px solid rgba(200,51,74,0.15)', marginBottom: 16,
+              background: 'rgba(209,212,220,0.06)', borderRadius: 16, padding: '16px',
+              border: '1.5px solid rgba(209,212,220,0.15)', marginBottom: 16,
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
                 <div style={{
                   width: 48, height: 48, borderRadius: '50%', overflow: 'hidden',
-                  background: 'linear-gradient(135deg,#FBF0F2,#F2D0D6)',
+                  background: 'var(--surface-2)',
                   flexShrink: 0,
                 }}>
                   {foundPartner.avatar_url
                     ? <img src={foundPartner.avatar_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                     : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                         <svg viewBox="0 0 40 40" width="24" height="24" fill="none">
-                          <circle cx="20" cy="16" r="7" fill="#C8334A" opacity="0.6"/>
-                          <path d="M4 38c0-8.8 7.2-16 16-16s16 7.2 16 16" fill="#C8334A" opacity="0.4"/>
+                          <circle cx="20" cy="16" r="7" fill="#eeeef1" opacity="0.6"/>
+                          <path d="M4 38c0-8.8 7.2-16 16-16s16 7.2 16 16" fill="#eeeef1" opacity="0.4"/>
                         </svg>
                       </div>
                   }
                 </div>
                 <div>
                   <div style={{ fontWeight: 700, fontSize: 16, color: 'var(--text)' }}>{foundPartner.name}</div>
-                  <div style={{ fontSize: 12, color: '#C8334A' }}>Найден!</div>
+                  <div style={{ fontSize: 12, color: '#eeeef1' }}>Найден!</div>
                 </div>
               </div>
               <NextBtn onClick={connectPartner} label={`Подключиться с ${foundPartner.name}`} loading={connecting} />
@@ -740,12 +721,7 @@ export default function Onboarding({ session, onComplete, onSignOut }) {
   }
 
   return (
-    <div style={{
-      minHeight: '100dvh',
-      background: 'linear-gradient(180deg, #FBF0F2 0%, #FFFFFF 100%)',
-      display: 'flex', flexDirection: 'column',
-      padding: 'calc(env(safe-area-inset-top,0px) + 32px) 24px calc(env(safe-area-inset-bottom,0px) + 32px)',
-    }}>
+    <div className="intro">
       <style>{`
         @keyframes slideInRight {
           from { opacity:0; transform:translateX(24px); }

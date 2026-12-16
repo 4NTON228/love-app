@@ -1,8 +1,9 @@
 import { exportBackup, restoreBackup, forgetIdentity, generateIdentityKeys, getIdentity, saveIdentityKeys, fingerprint } from '../lib/crypto'
-import { useState, useRef, useEffect, useCallback } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
 import { subscribeToPush } from '../lib/push'
 import { validateImageFile, toast } from '../lib/helpers'
+import './Settings.css'
 import QRCode from 'qrcode'
 
 const notifPermission = () =>
@@ -53,31 +54,10 @@ function IcoBell() {
 function IcoPersonFill() {
   return (
     <svg viewBox="0 0 40 40" width="44" height="44" fill="none">
-      <circle cx="20" cy="16" r="8" fill="rgba(139,26,44,0.7)"/>
-      <path d="M4 38c0-8.8 7.2-16 16-16s16 7.2 16 16" fill="rgba(139,26,44,0.5)"/>
+      <circle cx="20" cy="16" r="8" fill="rgba(239,239,243,0.7)"/>
+      <path d="M4 38c0-8.8 7.2-16 16-16s16 7.2 16 16" fill="rgba(239,239,243,0.5)"/>
     </svg>
   )
-}
-
-function getZodiac(dateStr) {
-  if (!dateStr) return null
-  const d = new Date(dateStr), m = d.getMonth() + 1, day = d.getDate()
-  if ((m===3&&day>=21)||(m===4&&day<=19)) return 'Овен ♈'
-  if ((m===4&&day>=20)||(m===5&&day<=20)) return 'Телец ♉'
-  if ((m===5&&day>=21)||(m===6&&day<=20)) return 'Близнецы ♊'
-  if ((m===6&&day>=21)||(m===7&&day<=22)) return 'Рак ♋'
-  if ((m===7&&day>=23)||(m===8&&day<=22)) return 'Лев ♌'
-  if ((m===8&&day>=23)||(m===9&&day<=22)) return 'Дева ♍'
-  if ((m===9&&day>=23)||(m===10&&day<=22)) return 'Весы ♎'
-  if ((m===10&&day>=23)||(m===11&&day<=21)) return 'Скорпион ♏'
-  if ((m===11&&day>=22)||(m===12&&day<=21)) return 'Стрелец ♐'
-  if ((m===12&&day>=22)||(m===1&&day<=19)) return 'Козерог ♑'
-  if ((m===1&&day>=20)||(m===2&&day<=18)) return 'Водолей ♒'
-  return 'Рыбы ♓'
-}
-function formatBirthday(dateStr) {
-  if (!dateStr) return null
-  return new Date(dateStr).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })
 }
 
 /* ── Partner Invite Section ── */
@@ -112,14 +92,15 @@ function PartnerSection({ profile }) {
   useEffect(() => {
     if (inviteLink && showQR) {
       QRCode.toDataURL(inviteLink, {
-        width: 200, margin: 1,
-        color: { dark: '#C8334A', light: '#FDF5F6' },
+        width: 200, margin: 4,
+        color: { dark: '#111114', light: '#FFFFFF' },
       }).then(setQrUrl)
     }
   }, [inviteLink, showQR])
 
   async function copy() {
-    await navigator.clipboard.writeText(inviteLink).catch(() => {})
+    try { await navigator.clipboard.writeText(inviteLink) }
+    catch { toast.error('Скопируй ссылку вручную'); return }
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }
@@ -128,24 +109,24 @@ function PartnerSection({ profile }) {
     <div className="settings-section">
       <div className="settings-section-title">Партнёр</div>
 
-      {profile?.partner_id && partnerProfile ? (
+      {profile?.partner_id ? (
         /* Партнёр подключён */
         <div style={{ padding: '12px 0 4px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <div style={{
               width: 44, height: 44, borderRadius: '50%', overflow: 'hidden',
-              background: 'linear-gradient(135deg,#FBF0F2,#F2D0D6)', flexShrink: 0,
+              background: 'var(--surface-2)', flexShrink: 0,
             }}>
-              {partnerProfile.avatar_url
-                ? <img src={partnerProfile.avatar_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              {partnerProfile?.avatar_url
+                ? <img src={partnerProfile?.avatar_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                 : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>
-                    <svg viewBox="0 0 40 40" width="22" height="22" fill="none"><circle cx="20" cy="15" r="7" fill="#C8334A" opacity="0.6"/><path d="M4 38c0-8.8 7.2-16 16-16s16 7.2 16 16" fill="#C8334A" opacity="0.4"/></svg>
+                    <svg viewBox="0 0 40 40" width="22" height="22" fill="none"><circle cx="20" cy="15" r="7" fill="#f4f4f4" opacity="0.6"/><path d="M4 38c0-8.8 7.2-16 16-16s16 7.2 16 16" fill="#f4f4f4" opacity="0.4"/></svg>
                   </div>
               }
             </div>
             <div>
-              <div style={{ fontWeight: 700, fontSize: 15, color: 'var(--text)' }}>{partnerProfile.name}</div>
-              <div style={{ fontSize: 12, color: 'var(--rose, #A8283C)' }}>Подключён</div>
+              <div style={{ fontWeight: 700, fontSize: 15, color: 'var(--text)' }}>{partnerProfile?.name || 'Партнёр'}</div>
+              <div style={{ fontSize: 12, color: 'var(--ink)' }}>Подключён</div>
             </div>
           </div>
         </div>
@@ -165,26 +146,26 @@ function PartnerSection({ profile }) {
           </div>
 
           <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-            <button onClick={copy} style={{
+            <button disabled={!inviteLink} onClick={copy} style={{
               flex: 1, padding: '10px 0', borderRadius: 10,
-              border: '0.5px solid rgba(168,40,60,0.25)',
-              background: copied ? 'rgba(168,40,60,0.07)' : 'transparent',
-              color: 'var(--rose, #A8283C)', fontSize: 13, fontWeight: 500, cursor: 'pointer',
+              border: '0.5px solid rgba(210,212,219,0.25)',
+              background: copied ? 'rgba(210,212,219,0.07)' : 'transparent',
+              color: 'var(--ink)', fontSize: 13, fontWeight: 500, cursor: 'pointer',
             }}>
               {copied ? '✓ Скопировано' : 'Скопировать'}
             </button>
-            <button onClick={() => setShowQR(v => !v)} style={{
+            <button disabled={!inviteLink} onClick={() => setShowQR(v => !v)} style={{
               flex: 1, padding: '10px 0', borderRadius: 10,
-              border: '0.5px solid rgba(168,40,60,0.25)',
-              background: showQR ? 'rgba(168,40,60,0.07)' : 'transparent',
-              color: 'var(--rose, #A8283C)', fontSize: 13, fontWeight: 500, cursor: 'pointer',
+              border: '0.5px solid rgba(210,212,219,0.25)',
+              background: showQR ? 'rgba(210,212,219,0.07)' : 'transparent',
+              color: 'var(--ink)', fontSize: 13, fontWeight: 500, cursor: 'pointer',
             }}>
               QR-код
             </button>
-            {navigator.share && (
-              <button onClick={() => navigator.share({ title: 'Love App', url: inviteLink })} style={{
+            {inviteLink && navigator.share && (
+              <button onClick={() => navigator.share({ title: 'Love App', url: inviteLink }).catch(() => {})} style={{
                 flex: 1, padding: '10px 0', borderRadius: 10,
-                border: 'none', background: 'var(--rose, #A8283C)',
+                border: 'none', background: 'var(--surface-2)',
                 color: 'white', fontSize: 13, fontWeight: 500, cursor: 'pointer',
               }}>
                 Поделиться
@@ -194,7 +175,7 @@ function PartnerSection({ profile }) {
 
           {showQR && qrUrl && (
             <div style={{ textAlign: 'center', padding: '12px 0' }}>
-              <img src={qrUrl} alt="QR" style={{ width: 160, height: 160, borderRadius: 12 }} />
+              <img src={qrUrl} alt="QR" onLoad={e => e.currentTarget.scrollIntoView({ block: 'nearest' })} style={{ width: 160, height: 160, borderRadius: 12 }} />
             </div>
           )}
         </div>
@@ -203,11 +184,10 @@ function PartnerSection({ profile }) {
   )
 }
 
-export default function Settings({ session, profile, onProfileUpdate, onNavigate }) {
+export default function Settings({ session, profile, onProfileUpdate }) {
   const [name, setName] = useState(profile?.name || '')
   const [birthday, setBirthday] = useState(profile?.birthday || '')
   const [coupleStart, setCoupleStart] = useState(profile?.couple_start_date || '')
-  const [loveMessage, setLoveMessage] = useState('')
   // Overwrite initial value with shared couples-table date once loaded
   useEffect(() => {
     if (!profile?.partner_id) return
@@ -265,15 +245,6 @@ export default function Settings({ session, profile, onProfileUpdate, onNavigate
     } catch { toast.error('Не удалось изменить настройку уведомлений.') }
     setPushLoading(false)
   }
-
-  const loadLoveMessage = useCallback(async () => {
-    if (!session?.user?.id) return
-    const { data } = await supabase.from('couple_settings').select('love_message').eq('user_id', session.user.id).maybeSingle()
-    if (data) setLoveMessage(data.love_message || '')
-  }, [session?.user?.id])
-
-  // Load love message on mount
-  useEffect(() => { loadLoveMessage() }, [loadLoveMessage])
 
   async function handleAvatarChange(e) {
     const file = e.target.files[0]
@@ -336,16 +307,6 @@ export default function Settings({ session, profile, onProfileUpdate, onNavigate
     setSaving(false)
   }
 
-  async function saveLoveMsg() {
-    setSaving(true)
-    const { data: ex } = await supabase.from('couple_settings').select('id').eq('user_id', session.user.id).maybeSingle()
-    if (ex) await supabase.from('couple_settings').update({ love_message: loveMessage, updated_at: new Date().toISOString() }).eq('id', ex.id)
-    else await supabase.from('couple_settings').insert({ user_id: session.user.id, love_message: loveMessage })
-    setSaved(true)
-    setTimeout(() => setSaved(false), 2000)
-    setSaving(false)
-  }
-
   async function handleLogout() {
     await supabase.auth.signOut()
   }
@@ -383,249 +344,8 @@ export default function Settings({ session, profile, onProfileUpdate, onNavigate
 
   return (
     <>
-      <style>{`
-        .backup-section summary { padding: 18px !important; color: var(--text) !important; letter-spacing: .08em !important; }
-        .backup-section input { color: var(--text); background: transparent; border: 1px solid #b3798a70; min-width: 0; }
-        .backup-section .settings-save-btn { margin: 0; width: 100%; }
-        .backup-file { padding: 12px; border-radius: 12px; background: #d8456b22; color: var(--text); text-align: center; overflow-wrap: anywhere; cursor: pointer; }
-        .backup-file:focus-within { outline: 2px solid #d8456b; }
-        .settings-wrap { padding: 0 0 130px; }
-
-        /* ── Header ── */
-        .settings-header {
-          background: linear-gradient(165deg, #3d1838 0%, #6a2747 42%, #9a3c50 74%, #bd5552 100%);
-          padding: calc(env(safe-area-inset-top, 0px) + 52px) 20px 34px;
-          border-radius: 0 0 34px 34px;
-          display: flex; flex-direction: column; align-items: center;
-          margin-bottom: 16px;
-          overflow: hidden; position: relative;
-          box-shadow: 0 16px 44px rgba(60,20,40,0.5);
-        }
-        .settings-header::before {
-          content: '';
-          position: absolute; top: -40px; right: -20px;
-          width: 280px; height: 240px;
-          background: radial-gradient(ellipse, rgba(255,210,150,0.28) 0%, transparent 62%);
-          pointer-events: none;
-        }
-
-        /* ── Avatar ring ── */
-        .settings-av-ring {
-          width: 116px; height: 116px;
-          border-radius: 50%;
-          padding: 3px;
-          background: linear-gradient(145deg, #ffd9a8, #ff8da0 45%, #d8456b);
-          box-shadow: 0 14px 36px rgba(40,12,28,0.5);
-          position: relative; z-index: 1;
-          flex-shrink: 0; margin-bottom: 14px;
-        }
-        .settings-av-gap {
-          width: 100%; height: 100%;
-          border-radius: 50%;
-          background: #2a1620;
-          padding: 3px;
-        }
-        .settings-avatar-wrap { position: relative; width: 100%; height: 100%; }
-        .settings-avatar {
-          width: 100%; height: 100%; border-radius: 50%;
-          background: linear-gradient(160deg, #ff8d9e, #d8456b);
-          overflow: hidden; display: flex; align-items: center; justify-content: center;
-          color: #fff;
-        }
-        .settings-avatar-btn {
-          position: absolute; bottom: 2px; right: 2px;
-          background: linear-gradient(160deg, #ff8da0, #d8456b);
-          border: 3px solid #2a1620;
-          border-radius: 50%; width: 32px; height: 32px;
-          cursor: pointer; display: flex; align-items: center; justify-content: center;
-          color: white; z-index: 2;
-          box-shadow: 0 4px 12px rgba(216,69,107,0.5);
-        }
-        .settings-header-name {
-          font-family: var(--font-display, 'Cormorant Garamond', serif);
-          font-size: 30px; font-weight: 600;
-          color: #fff; margin-bottom: 3px; letter-spacing: 0.3px;
-          position: relative; z-index: 1;
-          text-shadow: 0 2px 14px rgba(40,12,28,0.4);
-        }
-        .settings-header-sub {
-          font-family: var(--font-body);
-          font-size: 12px; color: rgba(255,255,255,0.7);
-          margin-bottom: 14px; position: relative; z-index: 1;
-        }
-        .settings-chips {
-          display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;
-          position: relative; z-index: 1;
-        }
-        .settings-chip {
-          display: inline-flex; align-items: center; gap: 5px;
-          background: rgba(255,255,255,0.18);
-          border: 1px solid rgba(255,255,255,0.3);
-          border-radius: 20px; padding: 5px 14px;
-          font-family: var(--font-body); font-size: 12px; font-weight: 600;
-          color: #fff;
-        }
-
-        /* ── Sections ── */
-        .settings-section {
-          background: var(--surface, #1f0e16);
-          border-radius: 20px;
-          margin: 0 14px 14px;
-          overflow: hidden;
-          border: 1px solid var(--border, rgba(255,255,255,0.07));
-          box-shadow: var(--shadow-card, 0 2px 16px rgba(0,0,0,0.4));
-        }
-        .settings-section-title {
-          font-family: var(--font-body);
-          font-size: 11px; font-weight: 700;
-          text-transform: uppercase; letter-spacing: 1.6px;
-          color: var(--rose, #ff8da0);
-          padding: 16px 18px 6px;
-        }
-        .settings-row {
-          display: flex; align-items: center;
-          padding: 13px 16px; gap: 13px;
-          border-top: 1px solid var(--border, rgba(255,255,255,0.05));
-        }
-        .settings-section-title + .settings-row { border-top: none; }
-        .settings-row-icon {
-          flex-shrink: 0; width: 38px; height: 38px;
-          border-radius: 12px;
-          display: flex; align-items: center; justify-content: center;
-          background: linear-gradient(160deg, rgba(255,141,160,0.20), rgba(216,69,107,0.12));
-          border: 1px solid rgba(255,255,255,0.08);
-          color: var(--rose, #ff8da0);
-        }
-        .settings-row-label {
-          flex: 1;
-          font-family: var(--font-body);
-          font-size: 15px; font-weight: 500;
-          color: var(--text);
-        }
-        .settings-row-right { font-family: var(--font-body); font-size: 14px; color: var(--text-muted); }
-
-        /* link rows (Разделы) */
-        .settings-link {
-          display: flex; align-items: center; gap: 13px; width: 100%;
-          padding: 13px 16px; background: none; border: none;
-          border-top: 1px solid var(--border, rgba(255,255,255,0.05));
-          cursor: pointer; color: var(--text); font: inherit;
-          -webkit-tap-highlight-color: transparent;
-        }
-        .settings-section-title + .settings-link { border-top: none; }
-        .settings-link:active { background: rgba(255,255,255,0.04); }
-        .settings-link-ic {
-          flex-shrink: 0; width: 38px; height: 38px; border-radius: 12px;
-          display: flex; align-items: center; justify-content: center; font-size: 19px;
-          background: linear-gradient(160deg, rgba(255,141,160,0.20), rgba(216,69,107,0.12));
-          border: 1px solid rgba(255,255,255,0.08);
-        }
-        .settings-link-label { flex: 1; text-align: left; font-size: 15px; font-weight: 500; }
-        .settings-link-arrow { color: var(--text-muted); font-size: 22px; line-height: 1; }
-
-        .settings-toggle {
-          width: 50px; height: 30px;
-          background: linear-gradient(135deg, #ff8da0, #d8456b);
-          border-radius: 99px; position: relative; cursor: pointer; border: none; flex-shrink: 0;
-          transition: background 0.2s;
-        }
-        .settings-toggle.off { background: rgba(255,255,255,0.16); }
-        .settings-toggle-thumb {
-          position: absolute; top: 3px; left: 3px;
-          width: 24px; height: 24px; border-radius: 50%;
-          background: white;
-          transition: transform 0.2s cubic-bezier(0.34,1.56,0.64,1);
-          box-shadow: 0 1px 6px rgba(0,0,0,0.35);
-        }
-        .settings-toggle:not(.off) .settings-toggle-thumb { transform: translateX(20px); }
-
-        /* ── Inputs ── */
-        .settings-input {
-          width: 100%; background: none; border: none;
-          font-family: var(--font-body); font-size: 15px;
-          color: var(--text); outline: none; text-align: right;
-        }
-        .settings-input::placeholder { color: var(--text-muted); }
-
-        /* ── Themes ── */
-        .themes-grid {
-          display: grid; grid-template-columns: repeat(4, 1fr);
-          gap: 14px; padding: 10px 16px 20px;
-        }
-        .theme-swatch { display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: pointer; }
-        .theme-circle {
-          width: 52px; height: 52px; border-radius: 50%;
-          box-shadow: 0 4px 14px rgba(0,0,0,0.3);
-          position: relative; transition: transform 0.22s cubic-bezier(0.22,1,0.36,1), box-shadow 0.22s;
-          border: 2.5px solid transparent;
-        }
-        .theme-circle:active { transform: scale(0.94); }
-        .theme-circle.active {
-          transform: scale(1.12); border-color: #fff;
-          box-shadow: 0 6px 24px rgba(0,0,0,0.4);
-        }
-        .theme-circle.active::after {
-          content: ''; position: absolute; inset: 0; border-radius: 50%;
-          background: url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'%3E%3Cpolyline points='20 6 9 17 4 12' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/55% no-repeat;
-        }
-        .theme-label { font-family: var(--font-body); font-size: 10px; color: var(--text-muted); text-align: center; white-space: nowrap; }
-
-        /* ── Save button ── */
-        .settings-save-btn {
-          display: block; width: calc(100% - 28px); margin: 0 14px 16px;
-          background: linear-gradient(135deg, #ff8da0 0%, #d8456b 100%);
-          color: white; border: none; border-radius: 16px; padding: 15px;
-          font-family: var(--font-body); font-weight: 600; font-size: 15px;
-          cursor: pointer; letter-spacing: 0.2px;
-          transition: opacity 0.2s, transform 0.15s;
-          box-shadow: 0 10px 26px rgba(216,69,107,0.4);
-        }
-        .settings-save-btn:active { transform: scale(0.98); opacity: 0.92; }
-        .settings-save-btn:disabled { opacity: 0.5; box-shadow: none; }
-        .settings-save-btn.saved { background: linear-gradient(135deg,#43d97a,#1f9e54); box-shadow: 0 10px 26px rgba(42,122,74,0.35); }
-
-        /* ── Logout / delete ── */
-        .settings-logout-btn {
-          display: block; width: calc(100% - 28px); margin: 0 14px;
-          background: rgba(255,255,255,0.06);
-          border: 1px solid rgba(255,141,160,0.3);
-          color: #ff8da0;
-          border-radius: 16px; padding: 15px;
-          font-family: var(--font-body); font-weight: 600; font-size: 15px;
-          cursor: pointer; transition: background 0.15s;
-        }
-        .settings-logout-btn:active { background: rgba(255,141,160,0.1); }
-
-        /* ── Danger zone (separated from logout) ── */
-        .settings-danger {
-          margin: 26px 14px 0;
-          padding: 16px;
-          border-radius: 18px;
-          border: 1px solid rgba(220,80,80,0.28);
-          background: rgba(220,80,80,0.07);
-        }
-        .settings-danger-title {
-          font-family: var(--font-body);
-          font-size: 11px; font-weight: 700; letter-spacing: 1.4px;
-          text-transform: uppercase; color: rgba(232,110,110,0.92);
-          margin-bottom: 10px;
-        }
-        .settings-delete-btn {
-          display: block; width: 100%;
-          background: transparent; border: 1px solid rgba(220,80,80,0.45);
-          color: rgba(235,120,120,0.95); border-radius: 14px; padding: 13px;
-          font-family: var(--font-body); font-weight: 600; font-size: 14px;
-          cursor: pointer; transition: background 0.15s;
-        }
-        .settings-delete-btn:active { background: rgba(220,80,80,0.16); }
-        .settings-danger-hint {
-          text-align: center; font-size: 11px; color: var(--text-muted);
-          margin-top: 9px; font-family: var(--font-body);
-        }
-      `}</style>
-
       <div className="settings-wrap">
-        {/* ── Premium Header ── */}
+        <header className="page-head"><h1>Профиль</h1></header>
         <div className="settings-header">
           <div className="settings-av-ring">
             <div className="settings-av-gap">
@@ -636,65 +356,44 @@ export default function Settings({ session, profile, onProfileUpdate, onNavigate
                     : <IcoPersonFill />
                   }
                 </div>
-                <button className="settings-avatar-btn" onClick={() => fileRef.current?.click()} disabled={savingAvatar}>
+                <button className="settings-avatar-btn" aria-label="Выбрать аватар" onClick={() => fileRef.current?.click()} disabled={savingAvatar}>
                   {savingAvatar ? <IcoSpinner /> : <IcoCamera />}
                 </button>
                 <input ref={fileRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleAvatarChange} />
               </div>
             </div>
           </div>
-          <div className="settings-header-name">{myName}</div>
-          <div className="settings-header-sub">Нажми на фото, чтобы изменить</div>
-          {birthday && (
-            <div className="settings-chips">
-              <div className="settings-chip">{getZodiac(birthday)}</div>
-              <div className="settings-chip">{formatBirthday(birthday)}</div>
-            </div>
-          )}
-        </div>
-
-        {/* Разделы (вынесены из нижней панели для простоты) */}
-        <div className="settings-section">
-          <div className="settings-section-title">Разделы</div>
-          {[
-            ['advisor', 'Советник',   '🧭'],
-            ['mirror',  'Вопрос дня', '❓'],
-            ['premium', 'Premium',    '⭐'],
-          ].map(([id, label, ic]) => (
-            <button key={id} className="settings-link" onClick={() => onNavigate?.(id)}>
-              <span className="settings-link-ic">{ic}</span>
-              <span className="settings-link-label">{label}</span>
-              <span className="settings-link-arrow">›</span>
-            </button>
-          ))}
+          <div className="profile-name"><strong>{myName}</strong>
+            <button onClick={() => fileRef.current?.click()} disabled={savingAvatar}>Изменить фото</button>
+          </div>
         </div>
 
         {/* Profile */}
         <div className="settings-section">
-          <div className="settings-section-title">Профиль</div>
+          <div className="settings-section-title">Личные данные</div>
           <div className="settings-row">
-            <span className="settings-row-icon" style={{ color: 'var(--rose, #A8283C)' }}><IcoUser /></span>
+            <span className="settings-row-icon" style={{ color: 'var(--ink)' }}><IcoUser /></span>
             <span className="settings-row-label">Имя</span>
             <input
               className="settings-input"
-              placeholder="Твоё имя"
+              aria-label="Имя" placeholder="Твоё имя"
               value={name}
               onChange={e => setName(e.target.value)}
             />
           </div>
           <div className="settings-row">
-            <span className="settings-row-icon" style={{ color: 'var(--rose, #A8283C)' }}><IcoBirthday /></span>
+            <span className="settings-row-icon" style={{ color: 'var(--ink)' }}><IcoBirthday /></span>
             <span className="settings-row-label">День рождения</span>
             <input
               className="settings-input"
               type="date"
-              value={birthday}
+              aria-label="День рождения" value={birthday}
               onChange={e => setBirthday(e.target.value)}
               style={{ width: '120px' }}
             />
           </div>
           <div className="settings-row">
-            <span className="settings-row-icon" style={{ color: 'var(--rose, #A8283C)' }}>
+            <span className="settings-row-icon" style={{ color: 'var(--ink)' }}>
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/>
               </svg>
@@ -703,7 +402,7 @@ export default function Settings({ session, profile, onProfileUpdate, onNavigate
             <input
               className="settings-input"
               type="date"
-              value={coupleStart}
+              aria-label="Вместе с" value={coupleStart}
               onChange={e => setCoupleStart(e.target.value)}
               max={new Date().toISOString().slice(0, 10)}
               style={{ width: '120px' }}
@@ -714,34 +413,7 @@ export default function Settings({ session, profile, onProfileUpdate, onNavigate
           {saved ? 'Сохранено!' : saving ? 'Сохраняем...' : 'Сохранить профиль'}
         </button>
 
-        {/* Love message */}
-        <div className="settings-section">
-          <div className="settings-section-title">Любовное послание</div>
-          <div className="settings-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
-            <textarea
-              value={loveMessage}
-              onChange={e => setLoveMessage(e.target.value)}
-              placeholder="Напиши что-то прекрасное для партнёра..."
-              style={{
-                width: '100%',
-                border: 'none',
-                background: 'none',
-                fontFamily: 'var(--font-body)',
-                fontSize: '14px',
-                color: 'var(--text)',
-                resize: 'none',
-                minHeight: '80px',
-                outline: 'none',
-                lineHeight: 1.6,
-              }}
-            />
-          </div>
-        </div>
-        <button className="settings-save-btn" onClick={saveLoveMsg} disabled={saving}>
-          {saved ? 'Сохранено!' : saving ? 'Сохраняем...' : 'Сохранить послание'}
-        </button>
-
-        <ChatBackup uid={session.user.id} pid={profile?.partner_id} />
+        <PartnerSection profile={profile} />
 
         {/* Notifications */}
         <div className="settings-section">
@@ -751,6 +423,7 @@ export default function Settings({ session, profile, onProfileUpdate, onNavigate
             <span className="settings-row-label">Пуш-уведомления</span>
             <button
               className={`settings-toggle${pushEnabled ? '' : ' off'}`}
+              role="switch" aria-label="Пуш-уведомления" aria-checked={pushEnabled}
               onClick={togglePush}
               disabled={pushLoading}
               style={{ opacity: pushLoading ? 0.6 : 1 }}
@@ -760,8 +433,7 @@ export default function Settings({ session, profile, onProfileUpdate, onNavigate
           </div>
         </div>
 
-        {/* Partner invite */}
-        <PartnerSection profile={profile} />
+        <ChatBackup uid={session.user.id} pid={profile?.partner_id} />
 
         {/* Logout */}
         <button className="settings-logout-btn" onClick={handleLogout}>
@@ -769,13 +441,13 @@ export default function Settings({ session, profile, onProfileUpdate, onNavigate
         </button>
 
         {/* Danger zone — separated so delete isn't tapped by accident */}
-        <div className="settings-danger">
-          <div className="settings-danger-title">Опасная зона</div>
+        <details className="settings-danger">
+          <summary>Удаление аккаунта</summary>
           <button className="settings-delete-btn" onClick={handleDeleteAccount}>
             Удалить аккаунт навсегда
           </button>
           <div className="settings-danger-hint">Действие необратимо · потребуется подтверждение</div>
-        </div>
+        </details>
       </div>
     </>
   )

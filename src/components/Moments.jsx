@@ -1,81 +1,19 @@
 import { useBackLayer } from '../hooks/useBack'
 import { usePhotos } from '../hooks/useMedia'
 import { localDay } from '../lib/sections'
-import { Fragment, useState, useEffect, useRef, useCallback } from 'react'
-import { createPortal } from 'react-dom'
+import { useState, useEffect, useRef, useCallback } from 'react'
+import { storyDate } from '../lib/photoStories'
+import AlbumGrid from './AlbumGrid'
+import PhotoViewer from './PhotoViewer'
 import { supabase } from '../lib/supabase'
 import { sendPushNotification } from '../lib/push'
 import { processAndUpload, validateImageFile, deleteWithMedia, removeMedia } from '../lib/mediaUtils'
 import { toast } from '../lib/helpers'
 
-import { Plus, X, Trash2, Image, MapPin, Pencil, Play, Pause, Expand, ChevronRight, ChevronLeft } from 'lucide-react'
+import { X, Image } from 'lucide-react'
 import './Moments.css'
 
-function storyDate(item) {
-  return item.memory_date || localDay(item.created_at)
-}
-
-function formatDate(day, month = false) {
-  const d = new Date(day + 'T12:00:00')
-  return d.toLocaleDateString('ru', month ? {month:'long',year:'numeric'} : {day:'numeric', month:'long', year:'numeric'})
-}
-
-function Viewer({ item, index, total, close, move, remove, edit }) {
-  const swipe = useRef(null)
-  const [playing,setPlaying] = useState(false)
-  const [ready,setReady] = useState(null)
-  const [failed,setFailed] = useState(null)
-  const src = item.photo_url || item.thumb_url
-  const loaded = !src || ready === src || failed === src
-  useEffect(() => {
-    const key = e => {
-      if (e.key === 'Escape') close()
-      if (e.key === 'ArrowLeft') move(-1)
-      if (e.key === 'ArrowRight') move(1)
-    }
-    window.addEventListener('keydown',key)
-    return () => window.removeEventListener('keydown',key)
-  }, [close,move])
-  return createPortal(<div className="viewer" role="dialog" aria-modal="true" aria-label="Просмотр фото">
-    {src && <div className="story-glow" style={{backgroundImage:'url("'+src+'")'}}/>}
-    <header>
-      <button aria-label="Закрыть" onClick={close}><X size={21}/></button>
-      <span>{index + 1} из {total}</span>
-      {total > 1 && <button aria-label={playing ? 'Пауза' : 'Слайд-шоу'} onClick={() => {
-        if (!playing && index === total-1) move(-index)
-        setPlaying(!playing)
-      }}>{playing ? <Pause size={18}/> : <Play size={18}/>}</button>}
-      {edit && <button aria-label="Изменить историю" onClick={edit}><Pencil size={17}/></button>}
-      {remove && <button aria-label="Удалить фото" onClick={remove}><Trash2 size={18}/></button>}
-      <div className="story-track"><i key={item.id} className={playing ? 'showing' : ''}
-        style={{animationPlayState:loaded ? 'running' : 'paused'}}
-        onAnimationEnd={() => { if (index < total-1) move(1); else setPlaying(false) }}/></div>
-    </header>
-    <div className="viewer-photo" onTouchStart={e => {swipe.current = e.touches.length === 1 ? e.touches[0] : null}}
-      onTouchCancel={() => {swipe.current = null}}
-      onTouchEnd={e => {
-        if (!swipe.current || window.visualViewport?.scale > 1.01) return
-        const dx = e.changedTouches[0].clientX - swipe.current.clientX
-        const dy = e.changedTouches[0].clientY - swipe.current.clientY
-        if (dy > 78 && dy > Math.abs(dx)*1.5) close()
-        else if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)*1.5) move(dx < 0 ? 1 : -1)
-        swipe.current = null
-      }}>
-      {src && failed !== src ? <img key={item.id} src={src} alt={item.title} onLoad={() => setReady(src)} onError={() => setFailed(src)}/> : <Image size={54}/>}
-    </div>
-    <footer>
-      <button disabled={!index} aria-label="Предыдущее фото" onClick={() => move(-1)}><ChevronLeft/></button>
-      <div key={item.id}><small>{formatDate(storyDate(item))}</small>
-        <h2>{item.title}</h2>
-        {item.place && <span className="story-place"><MapPin size={14}/>{item.place}</span>}
-        {item.description && <p>{item.description}</p>}</div>
-      <button disabled={index === total-1} aria-label="Следующее фото" onClick={() => move(1)}><ChevronRight/></button>
-    </footer>
-  </div>,document.body)
-}
-
-
-export default function Moments({ session, profile }) {
+export default function Moments({ session, profile, initialPhoto }) {
   const uid = session?.user?.id
   const pid = profile?.partner_id
   const [rows, setMoments] = useState([])
@@ -85,7 +23,8 @@ export default function Moments({ session, profile }) {
   const [saving, setSaving] = useState(false)
   const [uploadStage, setUploadStage] = useState('')
   const [imgErrors, setImgErrors] = useState({})
-  const [selected, select] = useState(null)
+  const fail = url => setImgErrors(prev => ({...prev, [url]:true}))
+  const [selected, select] = useState(initialPhoto ?? null)
   const [error,setError] = useState(false)
   const index = moments.findIndex(m => m.id === selected)
   const current = moments[index]
@@ -110,7 +49,7 @@ export default function Moments({ session, profile }) {
     setShowModal(false)
     if (editing) resetForm()
   }
-  useBackLayer(showModal || current, () => showModal ? closeForm() : select(null))
+  useBackLayer(showModal, closeForm)
 
   const [photo, setPhoto] = useState(null)
   const [photoPreview, setPhotoPreview] = useState(null)
@@ -223,39 +162,10 @@ export default function Moments({ session, profile }) {
   }
 
   return <section className="album">
-    <header className="page-head">
-      <h1>Фото</h1>
-      <button onClick={() => setShowModal(true)}><Plus size={17}/>Добавить</button>
-    </header>
-    {error && <button className="retry" onClick={loadMoments}>Не удалось загрузить фото. Повторить</button>}
-    {loading ? <p>Загружаем…</p> : !error && !moments.length ?
-      <div className="album-empty">
-        <div><Image size={38} strokeWidth={1.4}/></div>
-        <h2>Наша история</h2>
-        <p>Добавьте снимок и расскажите, где и когда он сделан.</p>
-      </div> :
-      <div className="photo-grid">{moments.map((m,i) => {
-        const day = storyDate(m)
-        const src = m.photo_url && !imgErrors[m.photo_url] ? m.photo_url : m.thumb_url
-        const month = i === 0 || day.slice(0,7) !== storyDate(moments[i-1]).slice(0,7)
-        return <Fragment key={m.id}>
-          {month && <h2>{formatDate(day,true)}</h2>}
-          <button className="story-card" onClick={() => select(m.id)} aria-label={m.title || 'Открыть фото'}>
-            <span className="story-frame">
-              {src && !imgErrors[src] ? <img loading="lazy" src={src} alt={m.title}
-                onError={() => setImgErrors(prev => ({...prev,[src]:true}))}/> : <Image size={36}/>}
-              <time dateTime={day}>{formatDate(day)}</time>
-              <span className="expand"><Expand size={16}/></span>
-            </span>
-            <span className="story-caption">
-              {m.place && <span className="story-place"><MapPin size={14}/>{m.place}</span>}
-              <strong>{m.title || 'Наш момент'}</strong>
-              {m.description && <span className="story-note">{m.description}</span>}
-            </span>
-          </button>
-        </Fragment>
-      })}</div>}
-    {current && !showModal && <Viewer item={current} index={index} total={moments.length} close={() => select(null)}
+    <AlbumGrid items={moments} loading={loading} error={error} reload={loadMoments}
+      select={select} add={() => setShowModal(true)} errors={imgErrors} fail={fail}/>
+    {current && !showModal && <PhotoViewer item={current} index={index} total={moments.length}
+      errors={imgErrors} fail={fail} close={() => select(null)}
       move={delta => { if (moments[index+delta]) select(moments[index+delta].id) }}
       edit={current.user_id === uid ? () => editStory(current) : null}
       remove={current.user_id === uid ? () => deleteMoment(current.id) : null}/>}

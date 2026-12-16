@@ -18,8 +18,9 @@
 .agenda small { font-size:12px; color:var(--muted); margin-bottom:5px }
 .agenda strong { font-weight:510; font-size:15px }
 .agenda button>svg,.album-title svg { color:var(--muted) }
-.album-strip { display:grid; width:100%; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px }
-.album-strip span { background:var(--surface); aspect-ratio:1; border-radius:16px; overflow:hidden }
+.album-strip { display:grid; width:100%; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px }
+.album-strip:has(>button:nth-child(3):last-child) { grid-template-columns:repeat(3,minmax(0,1fr)) }
+.album-strip button { background:var(--surface); aspect-ratio:1; border-radius:16px; overflow:hidden }
 .album-strip img { width:100%; height:100%; object-fit:cover }
 .album-strip .first-photo { grid-column:1/-1; aspect-ratio:auto; border:1px dashed #434448; min-height:94px; gap:12px; justify-content:center; font-size:14px; color:#c8c9cd }
 @media(min-width:650px){.horizon{aspect-ratio:2.06; padding-left:34px}.horizon-names,.horizon-foot{left:34px; font-size:16px}.horizon-names{top:32px}.horizon-foot{bottom:32px}}

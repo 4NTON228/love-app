@@ -2,7 +2,7 @@ import Pair from './components/Pair'
 import { useBack } from './hooks/useBack'
 import { visit } from './lib/navigation'
 import Brand from './components/Brand'
-import { sectionFor } from './lib/sections'
+import { sectionFor, sections } from './lib/sections'
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
 import { supabase } from './lib/supabase'
 import { subscribeToPush } from './lib/push'
@@ -25,8 +25,10 @@ export default function App() {
   const trail = useRef(visit(['home'],activeTab))
   const [tabOptions, setTabOptions] = useState({})
   const setActiveTab = useCallback((value, options = {}) => {
-    setTabOptions(options)
     const next = sectionFor(value)
+    const order = Object.keys(sections)
+    const backwards = order.indexOf(next) < order.indexOf(trail.current.at(-1))
+    setTabOptions({ ...options, backwards })
     trail.current = visit(trail.current,next)
     changeTab(next)
     const url = new URL(location.href)
@@ -162,7 +164,7 @@ export default function App() {
       case 'calendar':
         return <Calendar initialDay={tabOptions.date ?? null} session={session} profile={profile} />
       case 'moments':
-        return <Moments session={session} profile={profile} />
+        return <Moments initialPhoto={tabOptions.photoId} session={session} profile={profile} />
       case 'plans':
         return <Plans initialIdeas={tabOptions.ideas} key={[session.user.id, profile?.partner_id].join('/')} session={session} profile={profile} />
       case 'settings':
@@ -177,7 +179,7 @@ export default function App() {
       <Pair key={[session.user.id,profile?.partner_id].join('/')} uid={session.user.id} profile={profile} onNavigate={setActiveTab} tab={activeTab}>
         <main className="app-content">
           <Suspense fallback={<div className="launch" role="status">Загрузка…</div>}>
-            <div key={[session.user.id,profile?.partner_id,activeTab].join('/')} className="tab-anim">
+            <div key={[session.user.id,profile?.partner_id,activeTab].join('/')} className="tab-anim" data-backwards={tabOptions.backwards}>
               {renderTab()}
             </div>
           </Suspense>

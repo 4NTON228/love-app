@@ -51,7 +51,7 @@ function Ideas({ plans, choose }) {
         onClick={() => setSetting(key)}>{key}</button>)}
     </div>
     {idea ? <>
-      <div className="idea-card" aria-live="polite">
+      <div className="idea-card" key={idea[2]} aria-live="polite">
         <Dices size={34}/>
         <h3>{idea[0]}</h3>
         <p>{idea[1]}</p>
@@ -181,7 +181,7 @@ export default function Plans({ session, profile, initialIdeas }) {
       <button className="plan-primary" onClick={() => open('create')} disabled={!!busy}><Plus size={17}/> Добавить</button>
     </header>
     {plans.length > 0 && <div className="plan-progress">
-      <span>Выполнено {count} из {plans.length}</span>
+      <span>Выполнено <span className="plan-count" key={count}>{count}</span> из {plans.length}</span>
       <progress aria-label="Прогресс" max={plans.length} value={count}/>
     </div>}
     <div className="plan-tabs">

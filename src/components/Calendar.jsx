@@ -158,7 +158,7 @@ export default function Calendar({ session, profile, initialDay }) {
 
   function selectDay(day) {
     const date = new Date(day + 'T12:00:00')
-    setView({ y:date.getFullYear(), m:date.getMonth() })
+    setView({ y:date.getFullYear(), m:date.getMonth(), backwards:day < selected })
     setSelected(day)
   }
 
@@ -232,7 +232,7 @@ export default function Calendar({ session, profile, initialDay }) {
               <div className="cal-weekdays">
                 {WEEKDAYS.map(w => <div key={w} className="cal-weekday">{w}</div>)}
               </div>
-              <div className="cal-grid">
+              <div className="cal-grid" key={view.y + '-' + view.m} data-backwards={view.backwards}>
                 {cells.map((k, i) => {
                   if (!k) return <div key={`e${i}`} className="cal-cell empty" />
                   const d = byDay[k]

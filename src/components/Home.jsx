@@ -36,7 +36,7 @@ export default function Home({ session, profile, onNavigate }) {
         supabase.from('plans').select('title').in('user_id',ids).eq('completed',false)
           .order('created_at',{ascending:false}).limit(1),
         supabase.from('moments').select('id,thumb_url,photo_url,title').in('user_id',ids)
-          .not('photo_url','is',null).order('created_at',{ascending:false}).limit(3),
+          .not('photo_url','is',null).order('created_at',{ascending:false}).limit(4),
       ])
       if (!current || generation !== request) return
       setData({
@@ -99,9 +99,15 @@ export default function Home({ session, profile, onNavigate }) {
       </button>
     </div>
     <button className="album-title" onClick={() => onNavigate('moments')}>Последние фото <ChevronRight size={19}/></button>
-    <button className="album-strip" onClick={() => onNavigate('moments')} aria-label="Открыть фото">
-      {photos.length ? photos.map(p => <span key={p.id}>{(p.thumb_url || p.photo_url) && <img alt={p.title} src={p.thumb_url || p.photo_url}/>}</span>)
-        : <span className="first-photo"><Image size={23}/>{data ? 'Добавить первое фото' : 'Загружаем…'}</span>}
-    </button>
+    <div className="album-strip">
+      {photos.length ? photos.map(p =>
+        <button key={p.id} aria-label={'Открыть фото «' + (p.title || 'Наш момент') + '»'}
+          onClick={() => onNavigate('moments',{photoId:p.id})}>
+          {(p.thumb_url || p.photo_url) && <img alt="" src={p.thumb_url || p.photo_url}/>}
+        </button>)
+        : <button className="first-photo" onClick={() => onNavigate('moments')}>
+          <Image size={23}/>{data ? 'Добавить первое фото' : 'Загружаем…'}
+        </button>}
+    </div>
   </section>
 }

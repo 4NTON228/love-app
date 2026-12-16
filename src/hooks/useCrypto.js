@@ -117,7 +117,8 @@ export function useCrypto(session, profile) {
     const retry = () => initKeys()
     const cancel = () => { run.current += 1 }
     window.addEventListener('online', retry)
-    return () => { cancel(); window.removeEventListener('online', retry) }
+    window.addEventListener('love:keys',retry)
+    return () => { cancel(); window.removeEventListener('online', retry); window.removeEventListener('love:keys',retry) }
   }, [initKeys])
 
   // Profile updates are not always in the Realtime publication.

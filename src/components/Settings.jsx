@@ -396,7 +396,7 @@ export default function Settings({ session, profile, onProfileUpdate }) {
           <div className="settings-section-title">Уведомления</div>
           <div className="settings-row">
             <span className="settings-row-icon"><IcoBell /></span>
-            <span className="settings-row-label">Пуш-уведомления</span>
+            <span className="settings-row-label">Сообщения и звонки</span>
             <button
               className={`settings-toggle${pushEnabled ? '' : ' off'}`}
               role="switch" aria-label="Пуш-уведомления" aria-checked={pushEnabled}
@@ -447,6 +447,7 @@ function ChatBackup({ uid, pid }) {
       if (action === 'restore') {
         if (!file || file.size > 1024 * 1024) return setNote('Выберите файл копии до 1 МБ.')
         await restoreBackup(uid, registered, password, await file.text())
+        window.dispatchEvent(new Event('love:keys'))
         setNote('Ключ восстановлен. Откройте чат.')
       } else if (action === 'reset') {
         const pair = getIdentity(uid, registered)
@@ -457,6 +458,7 @@ function ChatBackup({ uid, pid }) {
           .eq('id', uid).eq('public_key', data.public_key).select('id').single()
         if (updateError) throw updateError
         saveIdentityKeys(uid, next)
+        window.dispatchEvent(new Event('love:keys'))
         setNote('Создан новый ключ. Сохраните его копию.')
       } else {
         const content = await exportBackup(uid, pid, registered, password)

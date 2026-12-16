@@ -1,3 +1,4 @@
+import { PartnerRow } from './Pair'
 import { useBackLayer } from '../hooks/useBack'
 import { exportBackup, restoreBackup, forgetIdentity, generateIdentityKeys, getIdentity, saveIdentityKeys, fingerprint } from '../lib/crypto'
 import { useState, useRef, useEffect } from 'react'
@@ -67,7 +68,6 @@ function PartnerSection({ profile }) {
   const [showQR, setShowQR] = useState(false)
   useBackLayer(showQR, () => setShowQR(false))
   const [copied, setCopied] = useState(false)
-  const [partnerProfile, setPartnerProfile] = useState(null)
   const [inviteCode, setInviteCode] = useState(profile?.invite_code || null)
 
   // Резервная генерация invite_code (обычно код уже создан триггером БД).
@@ -83,13 +83,6 @@ function PartnerSection({ profile }) {
   const inviteLink = inviteCode
     ? `${window.location.origin}/?invite=${inviteCode}`
     : null
-
-  useEffect(() => {
-    if (profile?.partner_id) {
-      supabase.from('profiles').select('name, avatar_url').eq('id', profile.partner_id).single()
-        .then(({ data }) => setPartnerProfile(data))
-    }
-  }, [profile?.partner_id])
 
   useEffect(() => {
     if (inviteLink && showQR) {
@@ -112,26 +105,7 @@ function PartnerSection({ profile }) {
       <div className="settings-section-title">Партнёр</div>
 
       {profile?.partner_id ? (
-        /* Партнёр подключён */
-        <div style={{ padding: '12px 0 4px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <div style={{
-              width: 44, height: 44, borderRadius: '50%', overflow: 'hidden',
-              background: 'var(--surface-2)', flexShrink: 0,
-            }}>
-              {partnerProfile?.avatar_url
-                ? <img src={partnerProfile?.avatar_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>
-                    <svg viewBox="0 0 40 40" width="22" height="22" fill="none"><circle cx="20" cy="15" r="7" fill="#f4f4f4" opacity="0.6"/><path d="M4 38c0-8.8 7.2-16 16-16s16 7.2 16 16" fill="#f4f4f4" opacity="0.4"/></svg>
-                  </div>
-              }
-            </div>
-            <div>
-              <div style={{ fontWeight: 700, fontSize: 15, color: 'var(--text)' }}>{partnerProfile?.name || 'Партнёр'}</div>
-              <div style={{ fontSize: 12, color: 'var(--ink)' }}>Подключён</div>
-            </div>
-          </div>
-        </div>
+        <PartnerRow/>
       ) : (
         /* Партнёр не подключён */
         <div style={{ paddingTop: 8 }}>

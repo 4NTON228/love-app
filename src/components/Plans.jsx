@@ -1,6 +1,8 @@
+import { HugNotice } from './Pair'
+import { ideaDecks } from '../lib/dateIdeas'
 import { useBackLayer } from '../hooks/useBack'
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { Plus, Check, X, Pencil, Trash2, ListChecks, Heart, Plane, Sparkles, Bookmark } from 'lucide-react'
+import { Plus, Check, X, Dices, Shuffle, Pencil, Trash2, ListChecks, Heart, Plane, Sparkles, Bookmark } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { sendPushNotification } from '../lib/push'
 import './Plans.css'
@@ -30,12 +32,41 @@ function Sheet({ heading, close, busy, children }) {
     onClick={e => { if (!busy && e.target === ref.current) close() }}>
     <div>
       <header><h2 id="plan-heading">{heading}</h2><button aria-label="Закрыть" disabled={busy} onClick={close}><X/></button></header>
+      <HugNotice/>
       {children}
     </div>
   </dialog>
 }
 
-export default function Plans({ session, profile }) {
+function Ideas({ plans, choose }) {
+  const [decks] = useState(() => ideaDecks(plans))
+  const [setting, setSetting] = useState(Object.keys(decks)[0])
+  const [positions, setPositions] = useState({})
+  const items = decks[setting]
+  const index = positions[setting] || 0
+  const idea = items[index]
+  return <>
+    <div className="plan-options">
+      {Object.keys(decks).map(key => <button key={key} aria-pressed={key === setting}
+        onClick={() => setSetting(key)}>{key}</button>)}
+    </div>
+    {idea ? <>
+      <div className="idea-card" aria-live="polite">
+        <Dices size={34}/>
+        <h3>{idea[0]}</h3>
+        <p>{idea[1]}</p>
+      </div>
+      <button className="plan-primary" onClick={() => choose({title:idea[2], category:'date'})}>
+        <Plus size={18}/>В планы
+      </button>
+      {items.length > 1 && <button onClick={() => setPositions({...positions, [setting]:(index+1)%items.length})}>
+        <Shuffle size={17}/>Ещё идея
+      </button>}
+    </> : <p>Все идеи из этой подборки уже в планах. Выберите другую.</p>}
+  </>
+}
+
+export default function Plans({ session, profile, initialIdeas }) {
   const uid = session.user.id
   const pid = profile?.partner_id
   const [plans, setPlans] = useState([])
@@ -43,7 +74,7 @@ export default function Plans({ session, profile }) {
   const [loadError, setLoadError] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(null)
-  const [sheet, setSheet] = useState(null)
+  const [sheet, setSheet] = useState(initialIdeas ? 'ideas' : null)
   const [draft, setDraft] = useState({})
   const [done, setDone] = useState(false)
   const [filter, setFilter] = useState('all')
@@ -161,6 +192,8 @@ export default function Plans({ session, profile }) {
       {[{ value:'all', label:'Все' }, ...CATEGORIES].map(c =>
         <button key={c.value} aria-pressed={filter === c.value} onClick={() => setFilter(c.value)}>{c.label}</button>)}
     </div>
+    {!done && (filter === 'all' || filter === 'date') && <button className="ideas-button"
+      onClick={() => open('ideas')} disabled={!!busy}><Dices size={19}/>Идея для свидания</button>}
     {loadError && <p role="alert">Не удалось обновить планы. <button onClick={load}>Повторить</button></p>}
     {!sheet && alert}
     {loading ? <p>Загружаем планы…</p> : visible.map(plan => {
@@ -188,7 +221,10 @@ export default function Plans({ session, profile }) {
         {filter !== 'all' ? 'Все категории' : done ? 'К планам' : 'Добавить план'}
       </button>
     </div>}
-    {sheet && <Sheet key={sheet} heading={{ create:'Новый план', edit:'Изменить план', remove:'Удалить план?' }[sheet]}
+    {sheet === 'ideas' ? <Sheet heading="Идея для свидания" close={() => open(null)}>
+      {loading ? <p role="status">Подбираем идеи…</p> :
+        <Ideas plans={plans} choose={idea => open('create',idea)}/>}
+    </Sheet> : sheet && <Sheet key={sheet} heading={{ create:'Новый план', edit:'Изменить план', remove:'Удалить план?' }[sheet]}
       busy={busy} close={() => open(null)}>
       {sheet === 'remove' ? <>
         <p>{draft.title}</p>

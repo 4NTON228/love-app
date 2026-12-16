@@ -1,3 +1,4 @@
+import Pair from './components/Pair'
 import { useBack } from './hooks/useBack'
 import { visit } from './lib/navigation'
 import Brand from './components/Brand'
@@ -22,11 +23,11 @@ export default function App() {
   const [profileLoading, setProfileLoading] = useState(false)
   const [activeTab, changeTab] = useState(() => sectionFor(new URLSearchParams(location.search).get('tab')))
   const trail = useRef(visit(['home'],activeTab))
-  const [calendarDay, setCalendarDay] = useState(null)
-  const setActiveTab = useCallback((value, date = null) => {
+  const [tabOptions, setTabOptions] = useState({})
+  const setActiveTab = useCallback((value, options = {}) => {
+    setTabOptions(options)
     const next = sectionFor(value)
     trail.current = visit(trail.current,next)
-    setCalendarDay(date)
     changeTab(next)
     const url = new URL(location.href)
     url.searchParams.set('tab', next)
@@ -159,11 +160,11 @@ export default function App() {
       case 'chat':
         return <Chat key={[session.user.id, profile?.partner_id].join('/')} session={session} profile={profile} darkMode onNavigate={setActiveTab} onBack={goBack} />
       case 'calendar':
-        return <Calendar initialDay={calendarDay} session={session} profile={profile} />
+        return <Calendar initialDay={tabOptions.date ?? null} session={session} profile={profile} />
       case 'moments':
         return <Moments session={session} profile={profile} />
       case 'plans':
-        return <Plans key={[session.user.id, profile?.partner_id].join('/')} session={session} profile={profile} />
+        return <Plans initialIdeas={tabOptions.ideas} key={[session.user.id, profile?.partner_id].join('/')} session={session} profile={profile} />
       case 'settings':
         return <Settings session={session} profile={profile} onProfileUpdate={reloadProfile} />
       default:
@@ -173,14 +174,16 @@ export default function App() {
 
   return (
     <div className="app dark" data-section={activeTab}>
-      <main className="app-content">
-        <Suspense fallback={<div className="launch" role="status">Загрузка…</div>}>
-          <div key={[session.user.id,profile?.partner_id,activeTab].join('/')} className="tab-anim">
-            {renderTab()}
-          </div>
-        </Suspense>
-      </main>
-      <Navigation activeTab={activeTab} setActiveTab={setActiveTab}/>
+      <Pair key={[session.user.id,profile?.partner_id].join('/')} uid={session.user.id} profile={profile} onNavigate={setActiveTab} tab={activeTab}>
+        <main className="app-content">
+          <Suspense fallback={<div className="launch" role="status">Загрузка…</div>}>
+            <div key={[session.user.id,profile?.partner_id,activeTab].join('/')} className="tab-anim">
+              {renderTab()}
+            </div>
+          </Suspense>
+        </main>
+        <Navigation activeTab={activeTab} setActiveTab={setActiveTab}/>
+      </Pair>
     </div>
   )
 }

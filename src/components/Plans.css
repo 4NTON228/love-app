@@ -1,25 +1,25 @@
 .pair-plans { padding:0 var(--gutter) 32px }
 .pair-plans :is(button,small,article,.plan-tabs,.plan-options,.plan-sheet header) { display:flex; align-items:center; gap:7px }
 .pair-plans button { justify-content:center; min-height:42px; min-width:40px; font-size:14px; font-weight:550; border-radius:14px }
-.pair-plans .plan-primary { background:var(--ink); color:#101113; border-radius:24px; min-height:44px }
+.pair-plans .plan-primary { background:var(--satin); color:var(--plum); border-radius:24px; min-height:44px }
 .plan-progress { padding:20px; border:1px solid var(--border); background:linear-gradient(125deg,#282a30,#18191e); font-size:15px; font-weight:500; border-radius:18px; margin-bottom:18px }
 .plan-progress progress { display:block; appearance:none; width:100%; height:5px; background:#43454b; accent-color:var(--ink); border:0; border-radius:4px; overflow:hidden; margin-top:15px }
 .plan-progress progress::-webkit-progress-bar { background:#43454b }
-.plan-progress progress::-webkit-progress-value { background:var(--ink); border-radius:4px }
+.plan-progress progress::-webkit-progress-value { background:var(--satin); border-radius:4px }
 .plan-tabs { padding:4px; background:var(--surface); border-radius:16px }
 .plan-tabs button { flex:1; color:var(--muted) }
 .plan-tabs button[aria-pressed=true] { background:#35363a; color:var(--ink); border-radius:12px }
 .plan-tabs b { font-size:12px; font-weight:500; opacity:.8 }
 .pair-plans .plan-options { margin:16px 0; gap:6px; flex-wrap:wrap }
-.plan-options button { flex:auto; padding:0 7px; color:#b9bac1; font-weight:450; font-size:12px; border-radius:20px; border:1px solid #303136; min-height:37px }
-.plan-options button[aria-pressed=true] { background:#e2e3e7; color:#09090b; border-color:transparent }
+.plan-options button { flex:auto; padding:0 7px; color:var(--muted); font-weight:450; font-size:12px; border-radius:20px; border:1px solid var(--border); min-height:37px }
+.plan-options button[aria-pressed=true] { background:var(--satin); color:var(--plum); border-color:transparent }
 .pair-plans .plan-row { padding:15px 7px; margin-bottom:9px; background:var(--surface); border:1px solid var(--border); border-radius:18px }
 .plan-row>div { flex:1; min-width:0 }
 .plan-row small { margin-top:6px; font-size:12px }
 .plan-row small,.plan-row button,.pair-plans p { color:var(--muted) }
 .plan-title,.plan-sheet { overflow-wrap:anywhere; line-height:1.4; font-weight:500 }
 .plan-check span { display:grid; place-items:center; width:23px; height:23px; border-radius:50%; border:1.5px solid var(--muted) }
-.plan-check[aria-checked=true] span { background:var(--ink); color:#121213; border:none }
+.plan-check[aria-checked=true] span { background:var(--satin); color:var(--plum); border:none }
 .plan-empty { text-align:center; padding:52px 16px }
 .plan-empty h2 { margin-top:18px; font-size:20px; letter-spacing:-.03em }
 .plan-empty button,.plan-sheet button { margin:auto }
@@ -34,3 +34,10 @@
 .plan-sheet .plan-primary { border-radius:14px; width:100%; min-height:48px; margin:10px auto }
 @media(max-width:375px) { .plan-options button { font-size:11px; padding:0 5px } .pair-plans .plan-options { gap:4px } }
 @media(min-width:650px) { .plan-sheet { inset:0; margin:auto; border-radius:24px } }
+.plan-progress progress::-moz-progress-bar { background:var(--satin) }
+.plan-row small svg,.plan-sheet .idea-card svg { color:var(--rose) }
+.pair-plans .ideas-button { margin:0 auto 13px; width:100%; min-height:46px; border:1px dashed #ffc1d644; color:var(--rose); background:#ffb1d009 }
+.plan-sheet h2 { font-size:21px; letter-spacing:-.03em }
+.idea-card { background:radial-gradient(ellipse at 50% 0%,#d985ad3d,transparent 90%),#ffe0ec08; border:1px solid var(--border); text-align:center; border-radius:20px; padding:24px 18px; margin:4px 0 }
+.idea-card h3 { margin-top:10px; font-size:21px; font-weight:580; letter-spacing:-.025em }
+.idea-card p { margin:10px auto 0; color:var(--rose-light); max-width:32ch; line-height:1.55 }

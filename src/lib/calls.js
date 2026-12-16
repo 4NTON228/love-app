@@ -1,5 +1,5 @@
 import { openSound, ringback } from './callAudio'
-import { createRelay } from './callRelay'
+import { callNetwork, networkProblem } from './callNetwork'
 import { supabase } from './supabase'
 import { encryptMessage, decryptMessage } from './crypto'
 import { sendPushNotification } from './push'
@@ -7,17 +7,6 @@ import { closeAlert, takeAction } from './callAlerts'
 
 const ringMs = 45000
 const stop = stream => stream?.getTracks().forEach(t=>t.stop())
-
-async function iceServers() {
-  const servers = [{urls:['stun:stun.l.google.com:19302','stun:stun.cloudflare.com:3478']}]
-  try {
-    const {data:{session}} = await supabase.auth.getSession()
-    const result = await fetch('/api/call-ice',{method:'POST',
-      headers:{Authorization:'Bearer '+session.access_token},signal:AbortSignal.timeout(3500)})
-    if (result.ok) servers.push(...(await result.json()).iceServers)
-  } catch { /* Direct connections are still available without a relay. */ }
-  return servers
-}
 
 export function callSession(uid,pid,recording,render) {
   const channel = supabase.channel('calls-'+[uid,pid].sort().join('-'),{config:{broadcast:{ack:true}}})
@@ -27,15 +16,14 @@ export function callSession(uid,pid,recording,render) {
   function display(c,phase) {
     if (c !== current || disposed) return
     c.phase = phase
-    render({...c})
+    const {id,video,connected,local,audio,remote,route}=c
+    render({id,phase,video,connected,local,audio,remote,route})
   }
   async function send(c,type,detail) {
-    if (type==='media' && (current!==c || channel.state!=='joined')) return false
     const message = {app:'love-call-1',id:c.id,from:uid,to:pid,device,target:c.remoteDevice,
-      at:Date.now(),video:c.video,type,detail}
+      at:Date.now(),video:c.video,round:c.round||0,type,detail}
     try {
       const payload = {box:await encryptMessage(JSON.stringify(message),c.key || key)}
-      if (type==='media' && (current!==c || channel.state!=='joined')) return false
       return await channel.send({type:'broadcast',event:'signal',payload}) === 'ok'
     } catch { return false }
   }
@@ -50,12 +38,11 @@ export function callSession(uid,pid,recording,render) {
     clearTimeout(c.disconnect)
     clearInterval(c.ringing)
     clearInterval(c.sync)
-    clearInterval(c.watch)
     c.silence?.()
-    c.relay?.close()
     c.sound?.close().catch(()=>{})
     c.pc?.close()
     stop(c.local)
+    stop(c.audio)
     stop(c.remote)
     if (!disposed) render(reason ? {phase:'error',reason,video:c.video} : null)
   }
@@ -63,88 +50,119 @@ export function callSession(uid,pid,recording,render) {
     clearTimeout(c.timeout)
     c.timeout = setTimeout(expire,ms)
   }
-  function connected(c) {
-    clearTimeout(c.timeout)
-    clearTimeout(c.disconnect)
-    clearInterval(c.sync)
-    c.connected ||= Date.now()
-    display(c,'connected')
-  }
-
-  // Never send media just because a notification or an offer arrived.
-  // Both local consent and an accepted, device-bound call are required.
-  async function fallback(c) {
-    if (current!==c || !c.accepted || !c.remoteDevice || !c.local || c.switching) return
-    c.switching=true
-    clearTimeout(c.disconnect)
-    clearInterval(c.sync)
-    c.pc?.close()
-    c.pc=null
-    stop(c.remote)
-    c.remote=null
-    display(c,'fallback')
-    timeout(c,16000,'Запасная связь недоступна. Проверьте интернет и повторите звонок.')
-    const request=()=>send(c,'relay')
-    request()
-    c.sync=setInterval(request,1800)
-    try {
-      const relay=await createRelay(c.sound,c.local,async packet=>c.peerReady && send(c,'media',packet),()=>c===current)
-      if (c!==current) return relay?.close()
-      c.relay=relay
-      display(c,'fallback')
-      c.watch=setInterval(()=>{
-        if (!c.lastPacket) return
-        const lag=performance.now()-c.lastPacket
-        if (lag>16000) finish(c,'Связь потеряна. Попробуйте позвонить снова.')
-        else if (lag>3000 && c.phase==='connected') display(c,'reconnecting')
-      },1000)
-    } catch (error) {
-      console.warn('Call audio unavailable',error.name)
-      finish(c,'Не удалось включить запасной аудиоканал.')
+  // One new ICE generation per call. Messages from the old PC can arrive
+  // after restart, so both signaling and all async callbacks check generation.
+  function retry(c) {
+    if (current!==c || !c.accepted || !c.remoteDevice) return
+    if (c.round) {
+      return finish(c,c.network.turn ? 'Звук не поступает. Проверьте связь в профиле или смените сеть.' :
+        'Не удалось соединиться напрямую. '+networkProblem(c.network.code))
     }
+    c.round=1
+    clearTimeout(c.disconnect)
+    clearInterval(c.sync)
+    const previous=c.pc
+    c.pc=null
+    previous?.close()
+    stop(c.audio)
+    stop(c.remote)
+    c.route=c.audio=c.remote=null
+    c.ice=[]
+    c.setting=false
+    send(c,'restart')
+    negotiate(c)
   }
-
   function negotiate(c) {
     c.accepted=true
-    display(c,'connecting')
-    timeout(c,8500, null,()=>fallback(c))
+    display(c,c.round ? 'reconnecting' : 'connecting')
+    let pc
+    try {
+      pc=new RTCPeerConnection({
+        iceServers:c.network.iceServers, bundlePolicy:'max-bundle',
+        iceTransportPolicy:c.round && c.network.turn ? 'relay' : 'all',
+      })
+      c.pc=pc
+      c.local.getTracks().forEach(t=>pc.addTrack(t,c.local))
+    } catch {
+      return finish(c,'Не удалось запустить WebRTC. Проверьте настройки звонков и браузер.')
+    }
+    const live=()=>c===current && pc===c.pc
+    const recover=()=>{ if (live()) retry(c) }
+    timeout(c,c.round ? 15000 : 12000,null,recover)
     const repeat=()=>{
-      if (c!==current || c.switching) return
-      const local=c.pc?.localDescription
+      if (!live()) return
+      const local=pc.localDescription
       if (local) send(c,local.type,{type:local.type,sdp:local.sdp})
       else if (!c.outbound) send(c,'accept')
     }
     c.sync=setInterval(repeat,1600)
-    if (!c.outbound) repeat()
-  }
-  function peer(c,servers) {
-    const pc=new RTCPeerConnection({iceServers:servers})
-    c.pc=pc
-    const live=()=>c===current && pc===c.pc
-    c.local.getTracks().forEach(t=>pc.addTrack(t,c.local))
     pc.onicecandidate=e=>{
       if (e.candidate && live()) send(c,'ice',e.candidate.toJSON())
     }
-    pc.ontrack=e=>{
-      if (!live()) return
-      c.remote ||= new MediaStream()
-      c.remote.addTrack(e.track)
-      display(c,c.phase)
+    const checkRoute=async()=>{
+      let relay=c.round && c.network.turn
+      try {
+        if (!relay) {
+          const stats=await pc.getStats()
+          const transport=Array.from(stats.values()).find(row=>row.type==='transport' && row.selectedCandidatePairId)
+          const pair=stats.get(transport?.selectedCandidatePairId)
+          const local=stats.get(pair?.localCandidateId), remote=stats.get(pair?.remoteCandidateId)
+          if (!local?.candidateType || !remote?.candidateType) return
+          relay=local.candidateType==='relay' || remote.candidateType==='relay'
+        }
+        if (!live() || c.phase!=='connected') return
+        c.route=relay ? 'Через сервер' : 'Напрямую'
+        display(c,c.phase)
+        if (!relay || !c.video) return
+        const video=pc.getSenders().find(s=>s.track?.kind==='video')
+        const params=video?.getParameters()
+        if (!params?.encodings?.length) return
+        // Bound video traffic on a metered relay, leaving audio independent.
+        for (const layer of params.encodings) layer.maxBitrate=Math.min(layer.maxBitrate ?? Infinity,750000)
+        await video.setParameters(params)
+      } catch { /* Stats and bitrate control are optional on older browsers. */ }
     }
     const check=()=>{
       if (!live()) return
       const state=pc.connectionState, ice=pc.iceConnectionState
-      if (state==='failed' || ice==='failed') return fallback(c)
-      if (state==='disconnected' || ice==='disconnected') {
-        if (c.phase==='reconnecting') return
+      if (state==='failed' || ice==='failed') return recover()
+      const linked=state==='connected' || (!state && ['connected','completed'].includes(ice))
+      const track=c.audio?.getAudioTracks()[0]
+      // SDP, ICE and an empty remote stream aren't proof of incoming audio.
+      if (linked && ice!=='disconnected' && track && !track.muted && track.readyState==='live') {
+        clearTimeout(c.timeout)
+        clearTimeout(c.disconnect)
+        clearInterval(c.sync)
+        c.connected ||= Date.now()
+        if (c.phase!=='connected') {
+          display(c,'connected')
+          checkRoute()
+        }
+      } else if (c.phase==='connected') {
         display(c,'reconnecting')
-        c.disconnect=setTimeout(()=>fallback(c),4000)
-      } else if (state==='connected' || (!state && ['connected','completed'].includes(ice))) {
-        connected(c)
+        c.disconnect=setTimeout(recover,4000)
       }
+    }
+    pc.ontrack=({track})=>{
+      if (!live()) return
+      if (track.kind==='audio') {
+        c.audio=new MediaStream([track])
+        track.onunmute=track.onmute=check
+        track.onended=recover
+      } else if (c.video) c.remote=new MediaStream([track])
+      display(c,c.phase)
+      check()
     }
     pc.onconnectionstatechange=check
     pc.oniceconnectionstatechange=check
+    if (!c.outbound) return repeat()
+    async function offer() {
+      const description=await pc.createOffer()
+      if (!live()) return
+      await pc.setLocalDescription(description)
+      repeat()
+    }
+    offer().catch(recover)
   }
   async function prepare(c) {
     c.sound ||= openSound()
@@ -159,15 +177,14 @@ export function callSession(uid,pid,recording,render) {
     try {
       const media = navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},
         video:c.video ? {facingMode:'user',width:{ideal:640},height:{ideal:480}} : false})
-      const servers = iceServers()
+      const servers = callNetwork()
       const stream = await media
       if (current!==c) return stop(stream)
       c.local = stream
       stream.getTracks().forEach(t=>t.onended=()=>finish(c,'Камера или микрофон отключены.'))
       display(c,'preparing')
-      const ice = await servers
+      c.network = await servers
       if (current!==c) return
-      try { peer(c,ice) } catch { c.pc?.close(); c.pc=null }
       if (c.outbound) {
         c.silence=ringback(c.sound)
         display(c,'ringing')
@@ -228,39 +245,27 @@ export function callSession(uid,pid,recording,render) {
       const reason=m.type==='busy' ? 'Партнёр занят' : m.detail==='failed' ? 'Партнёру не удалось подключиться.' : null
       return finish(c,reason,false)
     }
-    if (m.type==='relay' || m.type==='relay-ready' || m.type==='media') {
-      if (!c.accepted || !c.remoteDevice || m.device!==c.remoteDevice) return
-      c.peerReady=true
-      if (!c.switching) return fallback(c)
-      if (m.type==='relay' && c.lastPacket) send(c,'relay-ready')
-      if (m.type==='media' && c.relay && Math.abs(Date.now()-m.at)<5000) {
-        try {
-          if (c.relay.receive(m.detail)) {
-            c.lastPacket=performance.now()
-            if (c.phase!=='connected') connected(c)
-          }
-        } catch { /* Discard malformed packets, keep the call open. */ }
-      }
-      return
+    if (m.type==='accept' && c.phase==='ringing' && (!m.round || m.round===1)) {
+      c.round=m.round||0
+      c.remoteDevice=m.device
+      clearInterval(c.ringing)
+      c.silence?.()
+      c.silence=null
+      return negotiate(c)
     }
-    if (c.switching) return
+    if (!c.accepted || !c.remoteDevice) return
+    if (m.type==='relay') return finish(c,'Обновите Love App на обоих устройствах и позвоните снова.')
+    if (!['accept','restart','offer','answer','ice'].includes(m.type)) return
+    if (m.round===1 && !c.round) retry(c)
+    if (current!==c || (m.round||0)!==(c.round||0)) return
     const pc=c.pc
-    if (!pc && m.type!=='accept') return
-    if (c.outbound && !c.remoteDevice && m.type==='ice') return
+    const live=()=>c===current && c.pc===pc
     try {
       if (m.type==='ice') {
-        if (!pc.remoteDescription) c.ice.push(m.detail)
-        else await pc.addIceCandidate(m.detail).catch(()=>{})
-      } else if (m.type==='accept' && c.phase==='ringing') {
-        c.remoteDevice=m.device
-        clearInterval(c.ringing)
-        c.silence?.()
-        c.silence=null
-        negotiate(c)
-        if (!pc) return fallback(c)
-        await pc.setLocalDescription(await pc.createOffer())
-        if (c===current && c.pc===pc) send(c,'offer',{type:'offer',sdp:pc.localDescription.sdp})
-      } else if (c.accepted && m.type===(c.outbound?'answer':'offer')) {
+        if (!pc.remoteDescription) {
+          if (c.ice.length<128) c.ice.push(m.detail)
+        } else await pc.addIceCandidate(m.detail).catch(()=>{})
+      } else if (m.type===(c.outbound?'answer':'offer') && m.detail?.type===m.type) {
         // Repeated SDP doubles as a repair for lost trickle ICE messages.
         if (c.setting) return
         if (pc.remoteDescription) {
@@ -272,14 +277,15 @@ export function callSession(uid,pid,recording,render) {
         }
         c.setting=true
         await pc.setRemoteDescription(m.detail)
+        if (!live()) return
         for (const candidate of c.ice.splice(0)) await pc.addIceCandidate(candidate).catch(()=>{})
-        if (!c.outbound) {
+        if (!c.outbound && live()) {
           await pc.setLocalDescription(await pc.createAnswer())
-          if (c===current && c.pc===pc) send(c,'answer',{type:'answer',sdp:pc.localDescription.sdp})
+          if (live()) send(c,'answer',{type:'answer',sdp:pc.localDescription.sdp})
         }
-        c.setting=false
+        if (live()) c.setting=false
       }
-    } catch { fallback(c) }
+    } catch { if (live()) retry(c) }
   }
   channel.on('broadcast',{event:'signal'},receive).subscribe()
   const leave=()=>finish(current)

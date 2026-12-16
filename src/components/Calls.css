@@ -20,5 +20,5 @@
   @keyframes ring-wave { to { box-shadow:0 0 0 25px #ffffff16,0 0 0 55px #ffffff0a } }
 }
 
-.relay-picture:not([src]) { visibility:hidden }
+.call-screen .allow-play.picture { top:55% }
 .call-screen .allow-play { z-index:2 }

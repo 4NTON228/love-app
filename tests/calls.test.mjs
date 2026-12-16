@@ -67,3 +67,58 @@ test('Relay credentials require a signed-in pair and are not cached',async t=>{
   assert.ok(json.iceServers[0].credential)
   assert.ok(!JSON.stringify(json).includes(vars.TURN_SECRET))
 })
+
+test('Cloudflare access is scoped to the backend and to signed-in pairs',async t=>{
+  const vars={
+    TURN_KEY_API_TOKEN:'private-turn-secret',TURN_KEY_ID:'example-key',
+    VITE_SUPABASE_URL:'https://test.example',VITE_SUPABASE_ANON_KEY:'test',
+    TURN_URLS:'',TURN_SECRET:'',
+  }
+  const before={...process.env}
+  Object.assign(process.env,vars)
+  t.after(()=>{ for (const k in vars) {
+    if (before[k]===undefined) delete process.env[k]
+    else process.env[k]=before[k]
+  }})
+  let paired=false,down=false,requests=0
+  const allowed=['turn:turn.cloudflare.com:3478?transport=udp','turns:turn.cloudflare.com:443?transport=tcp']
+  t.mock.method(globalThis,'fetch',async(url,request)=>{
+    assert.equal(request.method,'POST')
+    if (String(url)==='https://test.example/rest/v1/rpc/get_partner_id') {
+      assert.equal(request.headers.authorization,'Bearer user-jwt')
+      return Response.json(paired ? 'partner' : null)
+    }
+    requests++
+    assert.equal(url,'https://rtc.live.cloudflare.com/v1/turn/keys/example-key/credentials/generate-ice-servers')
+    assert.equal(request.headers.Authorization,'Bearer private-turn-secret')
+    assert.equal(request.redirect,'error')
+    assert.deepEqual(JSON.parse(request.body),{ttl:3600})
+    if (down) return new Response('private failure details',{status:403})
+    return Response.json({iceServers:[{urls:'stun:stun.cloudflare.com:3478'},{
+      urls:[...allowed,'turn:example.org:3478','turn:turn.cloudflare.com:53?transport=udp'],
+      username:'temp',credential:'ephemeral',extra:'private-turn-secret',
+    }]})
+  })
+  const post=()=>handle(new Request('https://test.example/api/call-ice',{
+    method:'POST',headers:{authorization:'Bearer user-jwt'},
+  }))
+  assert.equal((await handle(new Request('https://test.example/api/call-ice'))).status,405)
+  assert.equal((await post()).status,403)
+  assert.equal(requests,0)
+  paired=true
+  const ok=await post()
+  assert.match(ok.headers.get('cache-control'),/no-store/)
+  assert.deepEqual(await ok.json(),{iceServers:[{urls:allowed,username:'temp',credential:'ephemeral'}]})
+  down=true
+  const error=await post()
+  assert.equal(error.status,503)
+  assert.deepEqual(await error.json(),{iceServers:[],code:'provider_failed'})
+  process.env.TURN_URLS='turn:own.example.org:3478'
+  process.env.TURN_SECRET='own-secret'
+  assert.equal((await (await post()).json()).iceServers[0].urls[0],process.env.TURN_URLS)
+  down=false
+  assert.equal((await (await post()).json()).iceServers.length,2)
+  process.env.TURN_KEY_API_TOKEN=''
+  process.env.TURN_SECRET=''
+  assert.deepEqual(await (await post()).json(),{iceServers:[],code:'not_configured'})
+})

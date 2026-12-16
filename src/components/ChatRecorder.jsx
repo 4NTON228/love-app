@@ -1,8 +1,11 @@
+import { useImperativeHandle } from 'react'
+import { LiveWave, openMeter } from './VoiceWave'
 import { useState, useRef, useEffect } from 'react'
 import { Mic, Video, Lock, Trash2, Send, Square, ChevronLeft, ChevronUp } from 'lucide-react'
 import { recordGesture } from '../lib/chatActions'
 
 function dispose(job) {
+  job.context?.close().catch(() => {})
   clearTimeout(job.press)
   clearTimeout(job.limit)
   clearInterval(job.interval)
@@ -15,8 +18,9 @@ function dispose(job) {
   job.stream?.getTracks().forEach(track => track.stop())
 }
 
-export default function ChatRecorder({ disabled, onMedia, onError, onActivity, onBusy }) {
+export default function ChatRecorder({ recordApi, disabled, onMedia, onError, onActivity, onBusy }) {
   const [video, setVideo] = useState(false)
+  const [blocked,setBlocked] = useState(false)
   const [hint, setHint] = useState(false)
   const [phase, setPhase] = useState('idle')
   const [seconds, setSeconds] = useState(0)
@@ -57,12 +61,35 @@ export default function ChatRecorder({ disabled, onMedia, onError, onActivity, o
     }
   })
 
+  function playPreview(el) {
+    el.muted = true
+    el.defaultMuted = true
+    el.playsInline = true
+    el.play().then(() => setBlocked(false)).catch(() => {
+      if (preview.current === el && el.paused) setBlocked(true)
+    })
+  }
+  const hasVideo = video && (phase === 'hold' || phase === 'lock')
   useEffect(() => {
-    if (preview.current) preview.current.srcObject = active.current?.stream || null
-  }, [phase])
+    const el = preview.current
+    if (!hasVideo || !el) return
+    el.srcObject = active.current?.stream || null
+    playPreview(el)
+    return () => { el.srcObject = null }
+  }, [hasVideo])
+
+  useImperativeHandle(recordApi, () => ({
+    circle() {
+      if (disabled || active.current) return
+      setVideo(true)
+      const job = { locked:true }
+      active.current = job
+      begin(job,true)
+    }
+  }))
 
   function clear(job) {
-    if (job !== active.current) return
+    if (!job || job !== active.current) return
     active.current = null
     dispose(job)
     if (job.started) onActivity(null)
@@ -80,19 +107,22 @@ export default function ChatRecorder({ disabled, onMedia, onError, onActivity, o
     job.rec.stop()
   }
 
-  async function begin(job) {
+  async function begin(job, isVideo = video) {
+    setBlocked(false)
+    job.context = openMeter()
     job.pending = true
     setPhase('permission')
     setHint(false)
+    onError('')
     onBusy(true)
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio:true, video:video ? { facingMode:'user', width:480, height:480 } : false,
+        audio:true, video:isVideo ? { facingMode:'user', width:480, height:480 } : false,
       })
       // A release or cancellation can arrive before the browser permission prompt closes.
       if (active.current !== job) return stream.getTracks().forEach(t => t.stop())
       job.stream = stream
-      const types = video ? ['video/mp4','video/webm'] : ['audio/mp4','audio/webm;codecs=opus','audio/webm']
+      const types = isVideo ? ['video/mp4','video/webm'] : ['audio/mp4','audio/webm;codecs=opus','audio/webm']
       const mimeType = types.find(t => MediaRecorder.isTypeSupported(t))
       const rec = new MediaRecorder(stream, mimeType ? { mimeType } : {})
       job.rec = rec
@@ -110,18 +140,18 @@ export default function ChatRecorder({ disabled, onMedia, onError, onActivity, o
         clear(job)
         if (!type || !file.size || elapsed < 400) return onError('Запись слишком короткая. Удерживайте кнопку дольше.')
         if (file.size > 48 * 1024 * 1024) return onError('Запись больше 48 МБ. Запишите сообщение покороче.')
-        onMedia({ file, seconds:Math.max(1,Math.round(elapsed / 1000)), kind:video ? 'circle' : 'voice' }, !!job.send)
+        onMedia({ file, seconds:Math.max(1,Math.round(elapsed / 1000)), kind:isVideo ? 'circle' : 'voice' }, !!job.send)
       }
       rec.start()
       job.started = performance.now()
       setPhase(job.locked ? 'lock' : 'hold')
-      onActivity(video ? 'video' : 'voice')
+      onActivity(isVideo ? 'video' : 'voice')
       job.interval = setInterval(() => setSeconds(Math.floor((performance.now()-job.started)/1000)), 250)
-      job.limit = setTimeout(() => finish(false), video ? 60000 : 600000)
+      job.limit = setTimeout(() => finish(false), isVideo ? 60000 : 600000)
     } catch {
       if (active.current !== job) return
       clear(job)
-      onError((video ? 'Камера или микрофон недоступны.' : 'Микрофон недоступен.') + ' Проверьте разрешения браузера.')
+      onError((isVideo ? 'Камера или микрофон недоступны.' : 'Микрофон недоступен.') + ' Проверьте разрешения браузера.')
     }
   }
 
@@ -150,7 +180,9 @@ export default function ChatRecorder({ disabled, onMedia, onError, onActivity, o
     if (job.started) finish(true)
     else {
       clear(job)
-      if (!job.pending) {
+      if (job.pending) {
+        onError('Для записи удерживайте кнопку ещё раз после разрешения доступа.')
+      } else {
         setVideo(v => !v)
         setHint(true)
       }
@@ -165,9 +197,15 @@ export default function ChatRecorder({ disabled, onMedia, onError, onActivity, o
   return <>
     {hint && <div role="status" className="rec-tip">{mode} · удерживайте для записи</div>}
     {busy && <div className="rec-bar">
-      {video && phase !== 'permission' && <video className="rec-view" ref={preview} autoPlay muted playsInline/>}
+      {hasVideo && <div className="rec-stage">
+        <div className="rec-orbit" style={{'--angle':seconds*6+'deg'}}>
+          <video aria-label="Камера" className="rec-view" ref={preview} autoPlay muted playsInline disablePictureInPicture/>
+          {blocked && <button className="preview-start" onClick={() => playPreview(preview.current)}>Показать камеру</button>}
+        </div>
+      </div>}
       {phase === 'permission' ? <span>Запрашиваем доступ…</span> : <>
         <span className="rec-time">{Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}</span>
+        <LiveWave job={active.current}/>
         {!locked && <><span className="rec-drag"><ChevronLeft size={16}/> Отмена</span>
           <div className="rec-lock"><Lock size={16}/><ChevronUp size={16}/></div></>}
       </>}

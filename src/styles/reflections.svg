@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="460" height="920" viewBox="0 0 460 920" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="silk" x1="0%" y1="0%" x2="95%" y2="100%">
+      <stop stop-color="#f6f7ff" stop-opacity="0"/>
+      <stop offset=".43" stop-color="#c5cee8" stop-opacity=".025"/>
+      <stop offset=".65" stop-color="#bbc7e6" stop-opacity=".12"/>
+      <stop offset=".75" stop-color="#f4f6ff" stop-opacity=".035"/>
+      <stop offset="1" stop-color="#c6cee3" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="line" x1="10%" y1="0%" x2="95%" y2="100%">
+      <stop stop-color="white" stop-opacity="0"/>
+      <stop offset=".45" stop-color="#ebeeff" stop-opacity=".02"/>
+      <stop offset=".71" stop-color="#ebeeff" stop-opacity=".23"/>
+      <stop offset=".95" stop-color="#acb5d2" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#silk)" stroke="url(#line)" stroke-width=".8">
+    <path d="M170-100C35 134 420 125 498 387L560 20Z"/>
+    <path d="M120-100C35 142 424 136 514 422L520 366C426 122 42 129 192-90Z"/>
+    <path d="M-70 460C107 595 268 520 293 717S-10 845 44 1000H-70Z"/>
+    <path d="M-70 460C107 595 268 520 293 717S-10 845 44 1000C-50 839 280 888 262 708S100 609-70 478Z"/>
+  </g>
+</svg>

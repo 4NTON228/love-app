@@ -1,3 +1,4 @@
+import { useBackLayer } from '../hooks/useBack'
 import { useState } from 'react'
 import { supabase } from '../lib/supabase'
 
@@ -5,6 +6,7 @@ import Brand from './Brand'
 
 export default function Auth() {
   const [tab, setTab] = useState('login')
+  useBackLayer(tab !== 'login', () => { if (!loading) { setTab('login'); reset() } })
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')

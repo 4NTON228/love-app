@@ -1,3 +1,4 @@
+import { useBackLayer } from '../hooks/useBack'
 import Brand from './Brand'
 /**
  * Onboarding — многошаговый мастер настройки профиля
@@ -640,6 +641,10 @@ export default function Onboarding({ session, onComplete, onSignOut }) {
   const [_saving, setSaving] = useState(false)
   const [pendingInvite] = useState(() => localStorage.getItem('pendingInvite'))
 
+  function prevStep() {
+    if (!_saving) setStep(s => s === 5 && pendingInvite ? 3 : Math.max(1,s-1))
+  }
+  useBackLayer(step > 1, prevStep)
   // Invited users never see Step 4 — date is proposed by inviter and confirmed in Step 5
   useEffect(() => {
     if (step === 4 && pendingInvite) setStep(5)
@@ -735,7 +740,7 @@ export default function Onboarding({ session, onComplete, onSignOut }) {
       {step > 0 && (
         <div style={{ display: 'flex', alignItems: 'center', marginBottom: 24, gap: 12 }}>
           {step > 1 && (
-            <button onClick={() => setStep(s => s - 1)} style={{
+            <button onClick={prevStep} style={{
               background: 'none', border: 'none', cursor: 'pointer',
               color: 'var(--text-muted)', padding: '4px 0',
             }}>

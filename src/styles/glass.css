@@ -1,0 +1,88 @@
+/* Graphite beneath translucent surfaces, with a bright upper rim and a softer lower reflection. */
+:root {
+  --bg:#0b0c10; --muted:#b7bbc6; --border:#eff4ff21;
+  --surface:#23252de8; --surface-2:#ffffff12;
+  --glass:linear-gradient(145deg,#ffffff10,transparent 46%,#ffffff04 87%,#ffffff0d),#22242d94;
+  --edge:inset 0 1px 0 #ffffff25,inset 1px 0 0 #ffffff0c,inset -1px -1px 1px #ffffff0a,0 8px 26px #00000028;
+  --satin:linear-gradient(160deg,#fff 5%,#eceff6 54%,#cbd0dc);
+  --mist:url(./reflections.svg) center/100% 100% no-repeat,radial-gradient(ellipse 66% 38% at 104% 12%,#53586594,transparent 88%),
+    radial-gradient(ellipse 60% 48% at -12% 65%,#343944a1,transparent 86%),
+    radial-gradient(ellipse 60% 30% at 76% 105%,#33384482,transparent 88%),#0a0b0f;
+  --blur:blur(24px) saturate(145%);
+}
+body { background:#08090d }
+.app.dark,.auth-bg,.intro { background:var(--mist) }
+.app .dock,.app .agenda,.app .cal-card,.app .plan-progress,.app .plan-tabs,.app .plan-row,
+.app .settings-section,.app .story-card,.auth-tabs,.auth-btn-google,.app .chat-attachments,
+.app .chat-head,.app .chat-compose,.app .compose-context,.app .chat-emojis,.app .chat-preview,
+.app .chat-search,.modal-overlay .modal,.pair-plans .plan-sheet,.msg-layer .msg-actions,.msg-layer .quick-reactions {
+  background:var(--glass); border:1px solid var(--border); box-shadow:var(--edge);
+  -webkit-backdrop-filter:var(--blur); backdrop-filter:var(--blur)
+}
+.app .chat-head,.app .chat-compose,.app .compose-context,.app .chat-emojis,.app .chat-preview {
+  background:linear-gradient(160deg,#ffffff09,transparent),#17191fd6;
+  border-inline:none; border-block-width:1px 0; box-shadow:inset 0 1px 0 #ffffff0c,0 4px 20px #0002
+}
+.app .chat-head { border-block-width:0 1px }
+.app .chat-compose.recording { backdrop-filter:none; -webkit-backdrop-filter:none }
+.app .chat-room { background-color:transparent; background-image:url('../components/chat-pattern.svg'),linear-gradient(155deg,#181a1f42,#0b0c1080 70%,#1d202946) }
+.app .chat-entry,.app .chat-attachments button,.app .agenda-icon,.app .cal-nav-btn,
+.app .cal-today,.app .settings-avatar-btn,.app .chat-down button,.intro input,.auth-input,.modal .form-input,.modal .form-textarea,.modal .form-file-label {
+  background:linear-gradient(120deg,#ffffff14,#ffffff05),#15171b52;
+  box-shadow:inset 0 1px 0 #ffffff18,inset 0 0 0 1px #ffffff14
+}
+.app .chat-entry:focus-within,.auth-input:focus { box-shadow:inset 0 0 0 1px #ffffff52 }
+.app .chat-room .msg-bubble:not(.circle) { background:linear-gradient(150deg,#30333bec,#24262de8); box-shadow:inset 0 1px 0 #ffffff1c,0 2px 6px #0002 }
+.app .chat-room .out .msg-bubble:not(.circle) { background:linear-gradient(145deg,#5c6273eb,#414654ed); box-shadow:inset 0 1px 0 #ffffff36,inset 1px 0 0 #ffffff0a,0 2px 5px #0003 }
+.app .dock::before,.app .plan-tabs button[aria-pressed=true],.auth-tabs .active {
+  background:linear-gradient(135deg,#ffffff30,#ffffff0b 65%,#ffffff21);
+  box-shadow:inset 0 1px 0 #ffffff57,inset 0 0 0 1px #ffffff17,0 3px 8px #03030629; color:white
+}
+.app .dock { position:relative; isolation:isolate }
+.app .dock::before {
+  content:""; position:absolute; top:0; left:0; pointer-events:none; z-index:-1;
+  width:var(--tab-width,0px); height:var(--tab-height,0px); border-radius:24px;
+  transform:translate3d(var(--tab-x,0px),var(--tab-y,0px),0);
+  transition:transform .35s cubic-bezier(.22,1.14,.42,1),width .3s ease,height .3s ease
+}
+.app .dock button[aria-current] { color:#fff; background:transparent }
+.app .dock button { color:#bfc3cf; transition:background .22s,transform .15s }
+.app .dock button:active { transform:scale(.94) }
+.app .page-head button,.app .plan-primary,.app .settings-save-btn,.form-submit,.auth-btn,.app .chat-send,.app .cal-cell.sel {
+  background:var(--satin); color:#101115; box-shadow:inset 0 1px 0 white,inset 0 -1px 2px #777e8d55,0 3px 12px #0003
+}
+.app .horizon,.auth-logo-wrap { box-shadow:inset 0 1px 1px #ffffff65,inset 0 0 0 1px #ffffff20,0 12px 32px #0002 }
+.app .horizon-foot,.app .horizon-names {
+  background:linear-gradient(140deg,#ffffff16,transparent),#15171c59; padding:7px 12px; border-radius:20px;
+  -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); box-shadow:inset 0 1px 0 #ffffff3b,inset 0 0 0 1px #ffffff14
+}
+.app .horizon-names { top:15px; left:16px; font-size:14px }
+.app .horizon-foot { bottom:15px; left:16px }
+.app .album-strip span { box-shadow:var(--edge) }
+.app .cal-card,.app .agenda,.app .settings-section,.app .plan-progress { border-radius:24px }
+.app .cal-card { background:linear-gradient(150deg,#ffffff14,transparent 64%),#191b24af }
+.app .settings-section-title { color:#ccd0dc }
+.app .chat-search,.pair-plans .plan-sheet,.modal-overlay .modal { background:linear-gradient(135deg,#ffffff09,transparent),#191b22eb }
+.app .chat-search { border:none }
+.app .chat-attachments { padding-inline:10px; gap:5px }
+.app .chat-attachments button { font-size:12px }
+@media(max-width:839px) {
+  .app.dark { --bar:calc(86px + var(--safe-bottom)) }
+  .app.dark .dock { position:absolute; z-index:40; bottom:calc(9px + var(--safe-bottom)); inset-inline:10px;
+    margin:auto; max-width:540px; padding:5px; border-radius:32px; background:linear-gradient(158deg,#ffffff19,#ffffff02 48%,#ffffff0a),#14161dc9;
+    box-shadow:inset 0 1px 0 #ffffff45,inset 1px 0 0 #ffffff12,inset -1px -1px 0 #ffffff0b,0 10px 24px #0006 }
+  .app .dock button { border-radius:27px; height:54px; gap:3px }
+  .app .app-content { scroll-padding-bottom:var(--bar) }
+  .app .tab-anim>:is(.overview,.album,.cal-wrap,.pair-plans,.settings-wrap) { padding-bottom:var(--bar) }
+  .app .app-content:has(.chat-room):not(:has(.chat-head)) { padding-bottom:var(--bar) }
+  .app .settings-wrap { padding-bottom:var(--bar) }
+  .app .app-content:has(.chat-head) { scroll-padding-bottom:0 }
+  .app .page-head,.app .home-top { min-height:76px }
+}
+@media(min-width:840px) {
+  .app.dark .dock { margin:18px 6px 18px 12px; border-radius:26px; padding:18px 9px; align-self:start }
+}
+@media(prefers-reduced-transparency:reduce) {
+  :root { --glass:#22242c; --blur:none }
+  .app.dark .dock,.app .chat-head,.app .chat-compose,.app .chat-room .msg-bubble:not(.circle) { background-color:#202129 }
+}

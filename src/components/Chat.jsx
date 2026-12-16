@@ -1,7 +1,9 @@
+import { PlaybackWave } from './VoiceWave'
+import { useBackLayer } from '../hooks/useBack'
 import { createPortal } from 'react-dom'
 import { useLayoutEffect } from 'react'
 import { Lock, Search, Image as PhotoIcon, Film, Mail, X, Play, Pause, Reply, Check, CheckCheck, Send, ChevronDown,
-  Copy, Pin, Bookmark, Trash2, Pencil, List, Paperclip, Smile, Camera, ChevronLeft } from 'lucide-react'
+  Copy, Pin, Bookmark, Trash2, Pencil, List, Paperclip, Smile, Camera, Video, ChevronLeft } from 'lucide-react'
 import ChatRecorder from './ChatRecorder'
 import { describeMessage, swipeDistance, attachmentFields } from '../lib/chatActions'
 import { fetchHistory, upsertMessage } from '../lib/chatHistory'
@@ -238,8 +240,7 @@ function VoiceMessage({url,duration}) {
       else audio.current.play().catch(() => fail(true))
     }}>{playing ? <Pause size={18} fill="currentColor"/> : <Play size={18} fill="currentColor"/>}</button>
     <div>
-      <input type="range" min="0" max={length || 1} step=".01" aria-label="Перемотка" value={pos}
-        onChange={e => { audio.current.currentTime = Number(e.target.value) }}/>
+      <PlaybackWave audio={audio} length={length} playing={playing} pos={pos}/>
       <small>{failed ? 'Ошибка воспроизведения' : fmtDuration(Math.floor(pos || length))}</small>
     </div>
     <button aria-label="Скорость воспроизведения" onClick={() => {
@@ -302,6 +303,7 @@ const Message = memo(function Message({ msg:raw, roomKeys, isMine, dark, uid, pa
   }
   function down(e) {
     if (!e.isPrimary || e.button !== 0) return cancel()
+    if (e.pointerType === 'touch' && e.clientX >= window.innerWidth - Math.min(42,window.innerWidth*.12)) return cancel()
     suppress.current = false
     if (e.target.closest('button,a,input,video[controls]')) return
     const p = { x:e.clientX, y:e.clientY, dx:0, id:e.pointerId }
@@ -524,6 +526,7 @@ export default function Chat({ session, profile, darkMode, onNavigate, onBack })
   const listRef = useRef(null)
   const photoRef = useRef(null)
   const videoFileRef = useRef(null)
+  const recordApi = useRef(null)
   const cameraRef = useRef(null)
   const typingTimer = useRef(null)
 
@@ -1113,6 +1116,18 @@ export default function Chat({ session, profile, darkMode, onNavigate, onBack })
   }
 
   // The composer changes on every keystroke. Keep message props stable and handlers current.
+  useBackLayer(recording || lightboxUrl || ctxMenu || showSearch || emojiOpen || attachments || editingId || replyTo || attachment, () => {
+    if (recording) return
+    if (lightboxUrl) return setLightboxUrl(null)
+    if (ctxMenu) return setCtxMenu(null)
+    if (showSearch) return setShowSearch(false)
+    if (emojiOpen) return setEmojiOpen(false)
+    if (attachments) return setAttachments(false)
+    if (sending) return
+    if (editingId) return cancelEdit()
+    if (attachment) return setAttachment(null)
+    setReplyTo(null)
+  })
   const actions = useRef(null)
   useLayoutEffect(() => { actions.current = {onLongPress,addReact,onReply,jump} })
   useEffect(() => {
@@ -1227,6 +1242,7 @@ export default function Chat({ session, profile, darkMode, onNavigate, onBack })
         <button onClick={() => {setAttachments(false); photoRef.current.click()}}><PhotoIcon size={22}/>Фото</button>
         <button onClick={() => {setAttachments(false); videoFileRef.current.click()}}><Film size={22}/>Видео</button>
         <button onClick={() => {setAttachments(false); cameraRef.current.click()}}><Camera size={22}/>Камера</button>
+        {!newText.trim() && !attachment && <button onClick={() => recordApi.current?.circle()}><Video size={22}/>Кружок</button>}
       </div>}
       {[photoRef,videoFileRef,cameraRef].map((ref,i) => <input key={i} ref={ref} type="file" accept={i === 1 ? 'video/*' : 'image/*'}
         capture={i === 2 ? 'environment' : undefined} onChange={e => { attach(e.target.files?.[0]); e.target.value = '' }} hidden/>)}
@@ -1253,7 +1269,7 @@ export default function Chat({ session, profile, darkMode, onNavigate, onBack })
             disabled={sending || !roomKey || !online || (!newText.trim() && !attachment)} className="chat-send">
             {sending ? '…' : editingId ? <Check size={23}/> : <Send size={21}/>}
           </button>
-        ) : <ChatRecorder disabled={sending || !roomKey || !online} onError={setSendError} onMedia={onMedia}
+        ) : <ChatRecorder recordApi={recordApi} disabled={sending || !roomKey || !online} onError={setSendError} onMedia={onMedia}
           onBusy={v => {setRecording(v); setAttachments(false); setEmojiOpen(false); if (v) inputRef.current?.blur()}}
           onActivity={kind => broadcastRef.current?.send({type:'broadcast',event:'recording',payload:{userId:uid,kind}})}/>}
       </div>

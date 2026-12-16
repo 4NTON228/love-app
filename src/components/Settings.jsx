@@ -1,3 +1,4 @@
+import { useBackLayer } from '../hooks/useBack'
 import { exportBackup, restoreBackup, forgetIdentity, generateIdentityKeys, getIdentity, saveIdentityKeys, fingerprint } from '../lib/crypto'
 import { useState, useRef, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
@@ -64,6 +65,7 @@ function IcoPersonFill() {
 function PartnerSection({ profile }) {
   const [qrUrl, setQrUrl] = useState(null)
   const [showQR, setShowQR] = useState(false)
+  useBackLayer(showQR, () => setShowQR(false))
   const [copied, setCopied] = useState(false)
   const [partnerProfile, setPartnerProfile] = useState(null)
   const [inviteCode, setInviteCode] = useState(profile?.invite_code || null)

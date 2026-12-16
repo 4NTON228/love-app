@@ -1,3 +1,4 @@
+import { useBackLayer } from '../hooks/useBack'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Plus, Check, X, Pencil, Trash2, ListChecks, Heart, Plane, Sparkles, Bookmark } from 'lucide-react'
 import { supabase } from '../lib/supabase'
@@ -17,6 +18,7 @@ function getCat(value) {
 }
 
 function Sheet({ heading, close, busy, children }) {
+  useBackLayer(true, () => { if (!busy) close() })
   const ref = useRef(null)
   useEffect(() => {
     const dialog = ref.current

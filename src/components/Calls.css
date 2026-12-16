@@ -1,0 +1,21 @@
+.call-screen { position:fixed; inset:0; z-index:20000; isolation:isolate; display:grid; grid-template-rows:auto 1fr auto; justify-items:center; background:radial-gradient(ellipse at 50% 35%,#7d4560,#281c2b 59%,#130f18); color:white; padding:calc(var(--safe-top) + 32px) 20px calc(var(--safe-bottom) + 55px) }
+.call-screen header { text-align:center; text-shadow:0 2px 6px #000b; max-width:80vw }
+.call-screen small { font-size:14px; opacity:.86 }
+.call-screen h2 { font-size:30px; letter-spacing:-.04em; font-weight:550; margin:6px auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.call-screen p { font-variant-numeric:tabular-nums }
+.call-screen .peer-view { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; z-index:-2 }
+.call-screen:before { content:""; position:absolute; inset:0; background:linear-gradient(#1b1024a8,transparent 35% 64%,#170d1ce6); z-index:-1 }
+.call-screen .self-view { position:absolute; bottom:calc(var(--safe-bottom) + 146px); right:18px; width:min(27vw,140px); aspect-ratio:3/4; transform:scaleX(-1); object-fit:cover; border-radius:20px; box-shadow:0 0 0 1px #fff4,0 6px 25px #0004 }
+.caller { width:min(38vw,30vh,170px); aspect-ratio:1; border-radius:50%; align-self:center; font-size:54px; display:grid; place-items:center; color:var(--plum); background:var(--satin); box-shadow:0 0 0 17px #ffffff0f,0 0 0 38px #ffffff06 }
+.caller img { width:100%; height:100%; object-fit:cover; border-radius:inherit }
+.call-screen footer { grid-row:3; display:flex; gap:clamp(22px,9vw,66px) }
+.call-screen button { display:grid; place-items:center; border-radius:50%; width:62px; height:62px; position:relative; background:#ffffff2e; backdrop-filter:blur(16px); box-shadow:inset 0 0 0 1px #ffffff1a }
+.call-screen button[aria-pressed=true] { background:white; color:#281c2b }
+.call-screen button span { position:absolute; top:110%; font-size:13px }
+.call-screen .hangup { background:#e64760 }
+.call-screen .answer { background:#21ab72 }
+.call-screen .allow-play { position:absolute; top:40%; width:auto; padding:0 24px; border-radius:38px; background:#24192dda; display:flex; gap:10px }
+@media(prefers-reduced-motion:no-preference) {
+  .caller.ringing { animation:ring-wave 1.4s ease-in-out infinite alternate }
+  @keyframes ring-wave { to { box-shadow:0 0 0 25px #ffffff16,0 0 0 55px #ffffff0a } }
+}

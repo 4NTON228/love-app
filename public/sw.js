@@ -4,6 +4,21 @@ self.addEventListener('activate', () => self.clients.claim())
 self.addEventListener('push', (event) => {
   const data = event.data ? event.data.json() : { title: 'Love App', body: 'Новое сообщение' }
 
+  const call = data.title === 'Love App · Звонок' && data.body?.kind === 'call' &&
+    /^[a-f0-9-]{36}$/.test(data.body.id) && Number.isFinite(data.body.expires) ? data.body : null
+  if (call) {
+    const active = Date.now() < call.expires
+    event.waitUntil(self.registration.showNotification(
+      active ? (call.video ? 'Входящий видеозвонок' : 'Входящий аудиозвонок') : 'Пропущенный звонок', {
+        tag:'call-'+call.id, icon:'/love-192.png', badge:'/love-192.png',
+        body:active ? 'Нажмите, чтобы открыть вызов' : 'Открыть чат',
+        vibrate:[350,150,350,150,350], requireInteraction:active,
+        data:active ? {call} : {}, actions:active ? [
+          {action:'answer',title:'Ответить'}, {action:'decline',title:'Отклонить'},
+        ] : [],
+      }))
+    return
+  }
   event.waitUntil(
     self.registration.showNotification(data.title, {
       body: data.body,
@@ -22,6 +37,29 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
 
+  const call = event.notification.data?.call
+  if (call && call.expires > Date.now()) {
+    const action = event.action
+    event.waitUntil((async () => {
+      const windows = await clients.matchAll({type:'window'})
+      const existing = windows.find(c=>new URL(c.url).pathname==='/')
+      const client = existing ? await existing.focus() : await clients.openWindow('/?tab=chat')
+      // A cold start may resolve openWindow before the app bundle is listening.
+      if (!client) return
+      for (let attempt=0;attempt<15 && Date.now()<call.expires;attempt++) {
+        const channel=new MessageChannel()
+        const delivered=new Promise(resolve=>{
+          const timer=setTimeout(()=>resolve(false),400)
+          channel.port1.onmessage=()=>{clearTimeout(timer);resolve(true)}
+        })
+        client.postMessage({type:'LOVE_CALL',id:call.id,video:call.video,expires:call.expires,action},[channel.port2])
+        const done=await delivered
+        channel.port1.close()
+        if (done) break
+      }
+    })())
+    return
+  }
   const target = new URL(event.notification.data?.url || '/?tab=chat', self.location.origin)
   const urlToOpen = target.origin === self.location.origin ? target.href : '/?tab=chat'
 

@@ -4,7 +4,7 @@ import { useBackLayer } from '../hooks/useBack'
 import { createPortal } from 'react-dom'
 import { useLayoutEffect } from 'react'
 import { Lock, Search, Image as PhotoIcon, Film, Mail, X, Play, Pause, Reply, Check, CheckCheck, Send, ChevronDown,
-  Copy, Pin, Bookmark, Trash2, Pencil, List, Paperclip, Smile, Camera, Video, ChevronLeft } from 'lucide-react'
+  Copy, Pin, Bookmark, Trash2, Pencil, List, Paperclip, Smile, Camera, Video, Phone, ChevronLeft } from 'lucide-react'
 import ChatRecorder from './ChatRecorder'
 import { describeMessage, swipeDistance, attachmentFields } from '../lib/chatActions'
 import { fetchHistory, upsertMessage } from '../lib/chatHistory'
@@ -14,7 +14,7 @@ import { compressImage, deleteWithMedia, removeMedia, uploadChatFile } from '../
 import { useState, useEffect, useRef, memo, useMemo, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 import { sendPushNotification } from '../lib/push'
-import { useCrypto } from '../hooks/useCrypto'
+import VideoCircle from './VideoCircle'
 import { messageFields, encryptMessage, safeDecryptWithKeys, isMessageEncrypted } from '../lib/crypto'
 
 const REACTIONS = ['❤️','🔥','😍','😂','👍','💔']
@@ -121,108 +121,6 @@ function Avatar({ url, size }) {
     </div>
   )
 }
-
-const VideoCircle = memo(function VideoCircle({ url, isMine, time, readAt }) {
-  const [playing, setPlaying] = useState(false)
-  const [ended, setEnded]     = useState(false)
-  const videoRef      = useRef(null)
-
-
-  function toggle() {
-    const v = videoRef.current
-    if (!v) return
-    if (playing) {
-      v.pause()
-      setPlaying(false)
-    } else {
-      if (ended) { v.currentTime = 0; setEnded(false) }
-      v.play().catch(() => setPlaying(false))
-      setPlaying(true)
-    }
-  }
-
-  useEffect(() => () => videoRef.current?.pause(), [])
-
-  const showOverlay = !playing
-
-  return (
-    <div
-      className="circle-player" role="button" aria-label="Видеосообщение" tabIndex={0}
-      onKeyDown={e => { if (e.key === 'Enter') toggle() }}
-      onClick={e => { e.stopPropagation(); toggle() }}
-      style={{
-        position: 'relative', display: 'inline-block',
-        cursor: 'pointer', userSelect: 'none', WebkitUserSelect: 'none',
-        WebkitTapHighlightColor: 'transparent'
-      }}
-    >
-      {/* круг */}
-      <div style={{
-        width: 180, height: 180, borderRadius: '50%', overflow: 'hidden',
-        border: `2.5px solid ${isMine ? '#d6d7dc' : 'rgba(194,197,208,0.35)'}`,
-        boxShadow: '0 2px 16px rgba(0,0,0,0.22)'
-      }}>
-        <video
-          ref={videoRef} onPause={() => setPlaying(false)}
-          src={url}
-          playsInline
-          preload="metadata"
-          onEnded={() => { setPlaying(false); setEnded(true) }}
-          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-        />
-      </div>
-
-      {/* overlay: play / replay */}
-      {showOverlay && (
-        <div style={{
-          position: 'absolute', inset: 0, borderRadius: '50%',
-          background: 'rgba(0,0,0,0.32)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center'
-        }}>
-          <div style={{
-            width: 56, height: 56, borderRadius: '50%',
-            background: 'rgba(0,0,0,0.55)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            boxShadow: '0 0 0 2px rgba(255,255,255,0.18)'
-          }}>
-            {ended
-              ? /* replay icon */
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="white" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <polyline points="1 4 1 10 7 10"/>
-                    <path d="M3.51 15a9 9 0 1 0 .49-4.65"/>
-                  </svg>
-              : /* play icon */
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="white">
-                    <polygon points="7,4 20,12 7,20"/>
-                  </svg>
-            }
-          </div>
-        </div>
-      )}
-
-      {/* время + галочки */}
-      <div style={{
-        position: 'absolute', bottom: 12, right: 14,
-        background: 'rgba(0,0,0,0.55)', borderRadius: 6,
-        padding: '2px 7px', fontSize: 10, color: 'white', pointerEvents: 'none',
-        fontFamily: 'monospace', display: 'flex', alignItems: 'center', gap: 4
-      }}>
-        {time}
-        {isMine && (
-          readAt
-            ? <svg aria-label="Прочитано" viewBox="0 0 20 9" width="18" height="8" fill="none">
-                <path d="M1 4.5l3 3L11 1" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
-                <path d="M7 4.5l3 3L17 1" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
-              </svg>
-            : <svg aria-label="Отправлено" viewBox="0 0 20 9" width="18" height="8" fill="none">
-                <path d="M1 4.5l3 3L11 1" stroke="rgba(255,255,255,0.8)" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
-                <path d="M7 4.5l3 3L17 1" stroke="rgba(255,255,255,0.4)" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
-              </svg>
-        )}
-      </div>
-    </div>
-  )
-})
 
 function VoiceMessage({url,duration}) {
   const audio = useRef(null)
@@ -535,7 +433,7 @@ export default function Chat({ question, session, profile, darkMode, onNavigate,
   const typingTimer = useRef(null)
 
   // ── E2EE ────────────────────────────────────────────────────────────────────
-  const { roomKey, roomKeys, cryptoError, refreshKeys } = useCrypto(session, profile)
+  const { roomKey, roomKeys, cryptoError, refreshKeys } = usePair().keys
   const [sendError, setSendError] = useState('')
   const [loadError, setLoadError] = useState(false)
   const beforeEdit = useRef('')
@@ -587,7 +485,9 @@ export default function Chat({ question, session, profile, darkMode, onNavigate,
   }, [roomKeys])
   // ─────────────────────────────────────────────────────────────────────────────
 
-  const { openPartner, show:partnerOpen } = usePair()
+  const { openPartner, show:partnerOpen, calls } = usePair()
+  const recorderBusy = calls.recording
+  useEffect(() => () => { recorderBusy.current = false }, [recorderBusy])
   const dark = darkMode
   const SURF = dark ? '#17181b' : '#FFFFFF'
   const INK = dark ? '#f6f6f8' : '#1C0A0E'
@@ -1180,6 +1080,8 @@ export default function Chat({ question, session, profile, darkMode, onNavigate,
             </div>
           </div>
         </button>
+        <button disabled={recording || !online} aria-label="Позвонить" onClick={()=>calls.dial(false)}><Phone size={20}/></button>
+        <button disabled={recording || !online} aria-label="Видеозвонок" onClick={()=>calls.dial(true)}><Video size={22}/></button>
         <button disabled={recording} aria-label="Поиск и избранное" onClick={() => setShowSearch('Все')}><Search size={20}/></button>
       </div>
 
@@ -1192,7 +1094,7 @@ export default function Chat({ question, session, profile, darkMode, onNavigate,
       </div>}
 
       <div className="chat-thread" ref={listRef} onScroll={handleScroll}
-        onPlayCapture={e => listRef.current?.querySelectorAll('audio,video').forEach(el => {if (el !== e.target) el.pause()})}
+        onPlayCapture={e => !e.target.muted && listRef.current?.querySelectorAll('audio,video').forEach(el => {if (el !== e.target && !el.muted) el.pause()})}
         onClick={() => {setAttachments(false); setEmojiOpen(false)}}>
         <div className="chat-history">
         {messages.length > 0 && !allLoaded && <button className="chat-older" onClick={loadMore} disabled={loadingMore}>
@@ -1296,7 +1198,7 @@ export default function Chat({ question, session, profile, darkMode, onNavigate,
             {sending ? '…' : editingId ? <Check size={23}/> : <Send size={21}/>}
           </button>
         ) : <ChatRecorder video={videoMode} setVideo={setVideoMode} recordApi={recordApi} disabled={sending || !roomKey || !online} onError={setSendError} onMedia={onMedia}
-          onBusy={v => {setRecording(v); setAttachments(false); setEmojiOpen(false); if (v) inputRef.current?.blur()}}
+          onBusy={v => {calls.recording.current=v; setRecording(v); setAttachments(false); setEmojiOpen(false); if (v) inputRef.current?.blur()}}
           onActivity={kind => broadcastRef.current?.send({type:'broadcast',event:'recording',payload:{userId:uid,kind}})}/>}
       </div>
       {emojiOpen && <div className="chat-emojis">{['❤️','🥰','😘','😍','😂','🔥','👍','🤍','🫶','🥺','😭','😅','🙈','🤗','😏','😁','😇','😎','😴','🌙','🌹','☕','🎉','💋'].map(x =>

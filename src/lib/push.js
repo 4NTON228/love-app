@@ -55,11 +55,13 @@ export async function subscribeToPush(userId) {
     if (error) {
       // Fallback for tables without updated_at column
       if (error.code === '42703') {
-        await supabase
+        const fallback = await supabase
           .from('push_subscriptions')
           .upsert({ user_id: userId, subscription: sub.toJSON() }, { onConflict: 'user_id' })
+        return !fallback.error
       } else {
-        console.warn('Push subscription save error:', error.code, error.message)
+        console.warn('Push subscription save error:', error.code)
+        return false
       }
     }
 

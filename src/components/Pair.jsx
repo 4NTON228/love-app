@@ -1,3 +1,5 @@
+import { useCrypto } from '../hooks/useCrypto'
+import { useCalls, CallScreen } from './Calls'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { Cake, Check, ChevronRight, Heart, HeartHandshake, MessageCircle, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
@@ -95,6 +97,8 @@ export default function Pair({ uid, profile, onNavigate, tab, children }) {
   const [show, setShow] = useState(false)
   const [attempt, retry] = useState(0)
   const refresh = useCallback(() => retry(n => n + 1), [])
+  const keys = useCrypto(pid ? { user:{ id:uid } } : null,profile)
+  const calls = useCalls(uid,pid,keys.roomKey)
   const hugs = useHugs(uid, pid, profile?.name)
   useEffect(() => {
     if (!pid) return
@@ -128,8 +132,9 @@ export default function Pair({ uid, profile, onNavigate, tab, children }) {
 
   const openPartner = () => { setShow(true); refresh() }
   const close = () => setShow(false)
-  return <PairContext.Provider value={{ ...data, start:data.start || profile?.couple_start_date, hugs, openPartner, show, refresh, tab }}>
+  return <PairContext.Provider value={{ ...data, calls, keys, start:data.start || profile?.couple_start_date, hugs, openPartner, show, refresh, tab }}>
     {children}
+    {calls.view && <CallScreen calls={calls} partner={data.partner}/>}
     {pid && (show ? <PartnerCard close={close} write={() => {
       close()
       if (tab !== 'chat') onNavigate('chat')

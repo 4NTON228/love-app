@@ -1,3 +1,5 @@
+import { useBack } from './hooks/useBack'
+import { visit } from './lib/navigation'
 import Brand from './components/Brand'
 import { sectionFor } from './lib/sections'
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
@@ -19,11 +21,11 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [profileLoading, setProfileLoading] = useState(false)
   const [activeTab, changeTab] = useState(() => sectionFor(new URLSearchParams(location.search).get('tab')))
-  const returnTab = useRef(activeTab === 'chat' ? 'home' : activeTab)
+  const trail = useRef(visit(['home'],activeTab))
   const [calendarDay, setCalendarDay] = useState(null)
   const setActiveTab = useCallback((value, date = null) => {
     const next = sectionFor(value)
-    if (next !== 'chat') returnTab.current = next
+    trail.current = visit(trail.current,next)
     setCalendarDay(date)
     changeTab(next)
     const url = new URL(location.href)
@@ -31,6 +33,11 @@ export default function App() {
     history.replaceState(history.state, '', url)
     document.querySelector('.app-content')?.scrollTo(0, 0)
   }, [])
+
+  function goBack() {
+    if (session && trail.current.length > 1) setActiveTab(trail.current.at(-2))
+  }
+  useBack(goBack)
 
   const [profile, setProfile] = useState(null)
   const [profileError, setProfileError] = useState(false)
@@ -150,7 +157,7 @@ export default function App() {
       case 'home':
         return <Home session={session} profile={profile} onNavigate={setActiveTab} />
       case 'chat':
-        return <Chat key={[session.user.id, profile?.partner_id].join('/')} session={session} profile={profile} darkMode onNavigate={setActiveTab} onBack={() => setActiveTab(returnTab.current)} />
+        return <Chat key={[session.user.id, profile?.partner_id].join('/')} session={session} profile={profile} darkMode onNavigate={setActiveTab} onBack={goBack} />
       case 'calendar':
         return <Calendar initialDay={calendarDay} session={session} profile={profile} />
       case 'moments':

@@ -1,3 +1,4 @@
+import { useBackLayer } from '../hooks/useBack'
 import './Calendar.css'
 import { localDay as keyOf } from '../lib/sections'
 import { usePhotos } from '../hooks/useMedia'
@@ -60,6 +61,10 @@ export default function Calendar({ session, profile, initialDay }) {
   const [eventDate, setEventDate] = useState('')
   const [emoji, setEmoji] = useState('🤍')
   const [photo, setPhoto] = useState(null)
+  useBackLayer(lightbox || showModal, () => {
+    if (lightbox) setLightbox(null)
+    else if (!saving) setShowModal(false)
+  })
   const [photoPreview, setPhotoPreview] = useState(null)
 
   const load = useCallback(async () => {
@@ -68,7 +73,7 @@ export default function Calendar({ session, profile, initialDay }) {
     const scoped = (q) => ids.length === 1 ? q.eq('user_id', ids[0]) : q.in('user_id', ids)
     const [ev, mo, pl] = await Promise.all([
       scoped(supabase.from('calendar_events').select('*')),
-      scoped(supabase.from('moments').select('id,title,photo_url,thumb_url,created_at,mood')),
+      scoped(supabase.from('moments').select('id,title,photo_url,thumb_url,created_at,mood,memory_date,place')),
       scoped(supabase.from('plans').select('id,title,completed,completed_at,created_at')),
     ])
     setError(Boolean(ev.error || mo.error || pl.error))
@@ -102,7 +107,7 @@ export default function Calendar({ session, profile, initialDay }) {
     const map = {}
     const add = (k, type, item) => { (map[k] ??= { events: [], photos: [], plans: [] })[type].push(item) }
     events.forEach(e => e.event_date && add(keyOf(e.event_date), 'events', e))
-    photos.forEach(p => p.created_at && add(keyOf(p.created_at), 'photos', p))
+    photos.forEach(p => (p.memory_date || p.created_at) && add(keyOf(p.memory_date || p.created_at), 'photos', p))
     plans.forEach(p => { if (p.completed && p.completed_at) add(keyOf(p.completed_at), 'plans', p) })
     return map
   }, [events, photos, plans])
@@ -147,7 +152,7 @@ export default function Calendar({ session, profile, initialDay }) {
     const d = new Date(selected + 'T12:00:00'), m = d.getMonth(), day = d.getDate(), y = d.getFullYear()
     const out = []
     events.forEach(e => { if (sameMonthDay(e.event_date, m, day) && new Date(e.event_date).getFullYear() < y) out.push({ t: 'e', it: e }) })
-    photos.forEach(p => { if (sameMonthDay(p.created_at, m, day) && new Date(p.created_at).getFullYear() < y) out.push({ t: 'p', it: p }) })
+    photos.forEach(p => { if (sameMonthDay(p.memory_date || p.created_at, m, day) && Number(keyOf(p.memory_date || p.created_at).slice(0,4)) < y) out.push({ t: 'p', it: p }) })
     return out
   }, [selected, events, photos])
 
@@ -300,6 +305,7 @@ export default function Calendar({ session, profile, initialDay }) {
                         : <span className="cal-row-emoji">📷</span>}
                       <div className="cal-row-mid">
                         <div className="cal-row-name">{p.title || 'Момент'}</div>
+                        {p.place && <div className="cal-row-sub">{p.place}</div>}
                       </div>
                       <span className="cal-row-tag ph">Фото</span>
                     </div>
@@ -322,7 +328,7 @@ export default function Calendar({ session, profile, initialDay }) {
                   <div className="cal-mem-title">В этот день раньше</div>
                   {memories.map((mm, i) => {
                     const it = mm.it
-                    const yr = new Date(mm.t === 'e' ? it.event_date : it.created_at).getFullYear()
+                    const yr = Number(keyOf(mm.t === 'e' ? it.event_date : it.memory_date || it.created_at).slice(0,4))
                     const img = mm.t === 'e' ? it.photo_url : (it.thumb_url || it.photo_url)
                     return (
                       <div className="cal-row" key={`mem${i}`}>

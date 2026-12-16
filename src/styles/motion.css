@@ -1,0 +1,98 @@
+:root {
+  --ease-out:cubic-bezier(.18,.76,.24,1);
+  --spring:cubic-bezier(.22,1.22,.39,1)
+}
+.hug-hearts { display:none }
+@keyframes arrive {
+  from { opacity:0; transform:translateY(10px) }
+  to { opacity:1; transform:none }
+}
+@keyframes page-in {
+  from { opacity:.25; transform:translateX(var(--offset,18px)) }
+  to { opacity:1; transform:none }
+}
+@keyframes pop {
+  0% { transform:scale(.8) }
+  60% { transform:scale(1.11) }
+  100% { transform:scale(1) }
+}
+@keyframes rise {
+  from { transform:translateY(40px) scale(.98); opacity:0 }
+  to { transform:none; opacity:1 }
+}
+@keyframes bubble-in {
+  from { opacity:.3; transform:translateY(7px) scale(.93) }
+  to { opacity:1; transform:none }
+}
+@keyframes roll {
+  from { transform:rotate(-34deg) scale(.72) }
+  64% { transform:rotate(12deg) scale(1.06) }
+  to { transform:none }
+}
+@keyframes heart-flight {
+  0% { opacity:0; transform:translate(-50%,0) scale(.4) }
+  22% { opacity:1 }
+  100% { opacity:0; transform:translate(calc(-50% + var(--x)),var(--y)) rotate(var(--tilt)) scale(1.18) }
+}
+@keyframes comet {
+  0% { opacity:0; transform:rotate(-24deg) translateX(100%) scaleX(.35) }
+  28% { opacity:.95 }
+  75% { opacity:.5 }
+  100% { opacity:0; transform:rotate(-24deg) translateX(-190%) scaleX(1.2) }
+}
+@keyframes glow {
+  0%,100% { opacity:.28; transform:scale(.84) }
+  50% { opacity:.8; transform:scale(1.1) }
+}
+
+@media(prefers-reduced-motion:no-preference) {
+  /* Transform only the incoming content. Dialogs and fixed controls keep their own coordinates. */
+  .tab-anim { overflow-x:clip; --offset:11px }
+  .tab-anim[data-backwards=true],.cal-grid[data-backwards=true] { --offset:-11px }
+  .tab-anim>:is(.overview,.album,.cal-wrap,.pair-plans,.chat-room),.settings-header {
+    animation:page-in .26s var(--ease-out)
+  }
+  .tab-anim>:has(.modal-overlay,.rec-stage) { animation:none }
+  .app .dock button[aria-current] svg { animation:pop .34s var(--ease-out) }
+  .page-head button,.pair-actions button,.partner-row,.plan-primary,.settings-save-btn,.form-submit,
+  .cal-nav-btn,.cal-cell,.viewer button,.plan-check span,.chat-send,.album-strip button,.portraits button {
+    transition:transform .23s var(--spring),opacity .16s ease,background-color .2s ease
+  }
+  :is(.page-head,.pair-actions,.viewer,.album-strip,.portraits) button:enabled:active,
+  :is(.plan-primary,.form-submit,.partner-row,.cal-cell,.cal-nav-btn,.settings-save-btn,.chat-send):enabled:active,
+  .plan-check:active span { transform:scale(.94); transition-duration:.09s }
+  .modal-overlay,.plan-sheet::backdrop,.partner-card::backdrop { animation:fadeIn .18s ease-out }
+  .modal,.plan-sheet[open],.chat-attachments,.chat-emojis { animation:rise .27s var(--ease-out) }
+  .overview .pair-actions,.agenda,.chat-down,.compose-context,.chat-preview,.settings-section,.cal-legend+.cal-card {
+    animation:arrive .31s var(--ease-out) backwards
+  }
+  .agenda,.settings-section:nth-of-type(2) { animation-delay:.06s }
+  .overview .album-strip { animation:arrive .37s var(--ease-out) .11s backwards }
+  .cal-grid { --offset:11px; animation:page-in .25s var(--ease-out) }
+  .cal-cell.sel,.plan-check[aria-checked=true] span,.chat-send { animation:pop .26s var(--ease-out) }
+  .idea-card,.plan-row { animation:arrive .26s var(--ease-out) }
+  .idea-card>svg { animation:roll .44s var(--ease-out) }
+  .plan-count { display:inline-block; color:var(--rose); animation:pop .4s ease-out }
+  .plan-progress progress::-webkit-progress-value { transition:width .5s var(--ease-out) }
+  .chat-history>[data-msg-id]:last-child .msg-bubble:not(.circle) { transform-origin:bottom left; animation:bubble-in .22s var(--spring) }
+  .chat-history>[data-msg-id]:last-child .out .msg-bubble { transform-origin:bottom right }
+
+  .hug-button { position:relative }
+  .hug-hearts { display:block; pointer-events:none; position:absolute; inset:0 }
+  .hug-hearts svg {
+    position:absolute; top:12px; left:50%; color:#ffbad5; filter:drop-shadow(0 1px 5px #c3336955);
+    animation:heart-flight .95s var(--ease-out) both
+  }
+  .hug-hearts svg:nth-child(even) { color:#fff1f4 }
+  .horizon::after,.horizon::before { content:""; position:absolute; pointer-events:none; z-index:-1 }
+  .horizon::after {
+    width:17%; height:1.5px; top:11%; left:68%; opacity:0; border-radius:100%;
+    background:linear-gradient(90deg,#fffbef,transparent); box-shadow:0 0 6px #fff3;
+    animation:comet 1.15s ease-in-out .7s
+  }
+  .horizon::before {
+    border-radius:50%; width:43%; aspect-ratio:1; left:52%; top:-4%;
+    background:radial-gradient(circle,#fffbe066 12%,#ffeabe26 41%,transparent 71%);
+    animation:glow 5s ease-in-out 2 both
+  }
+}

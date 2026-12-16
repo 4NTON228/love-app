@@ -30,6 +30,10 @@ export function HugButton() {
   const { hugs } = usePair()
   const sent = hugs.status === 'sent'
   return <button className="hug-button" disabled={sent || hugs.status === 'sending'} onClick={hugs.send} aria-live="polite">
+    {sent && <span className="hug-hearts" aria-hidden="true">
+      {[-48,-25,0,25,48].map((x,i) => <Heart key={x} size={i%2 ? 11 : 17} fill="currentColor"
+        style={{'--x':x+'px','--y':(-68-(i%3)*17)+'px','--tilt':x/2+'deg',animationDelay:(i%3)*55+'ms'}}/>)}
+    </span>}
     {sent ? <Check size={20}/> : <HeartHandshake size={21}/>}
     {sent ? 'Отправлено' : hugs.status === 'sending' ? 'Обнимаю…' : 'Обнять'}
   </button>

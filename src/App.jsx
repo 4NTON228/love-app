@@ -1,6 +1,6 @@
 import Brand from './components/Brand'
 import { sectionFor } from './lib/sections'
-import { useState, useEffect, useCallback, lazy, Suspense } from 'react'
+import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
 import { supabase } from './lib/supabase'
 import { subscribeToPush } from './lib/push'
 import Auth from './components/Auth'
@@ -19,9 +19,11 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [profileLoading, setProfileLoading] = useState(false)
   const [activeTab, changeTab] = useState(() => sectionFor(new URLSearchParams(location.search).get('tab')))
+  const returnTab = useRef(activeTab === 'chat' ? 'home' : activeTab)
   const [calendarDay, setCalendarDay] = useState(null)
   const setActiveTab = useCallback((value, date = null) => {
     const next = sectionFor(value)
+    if (next !== 'chat') returnTab.current = next
     setCalendarDay(date)
     changeTab(next)
     const url = new URL(location.href)
@@ -148,7 +150,7 @@ export default function App() {
       case 'home':
         return <Home session={session} profile={profile} onNavigate={setActiveTab} />
       case 'chat':
-        return <Chat key={[session.user.id, profile?.partner_id].join('/')} session={session} profile={profile} darkMode onNavigate={setActiveTab} />
+        return <Chat key={[session.user.id, profile?.partner_id].join('/')} session={session} profile={profile} darkMode onNavigate={setActiveTab} onBack={() => setActiveTab(returnTab.current)} />
       case 'calendar':
         return <Calendar initialDay={calendarDay} session={session} profile={profile} />
       case 'moments':

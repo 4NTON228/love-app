@@ -160,7 +160,7 @@ export default function App() {
       case 'home':
         return <Home session={session} profile={profile} onNavigate={setActiveTab} />
       case 'chat':
-        return <Chat key={[session.user.id, profile?.partner_id].join('/')} session={session} profile={profile} darkMode onNavigate={setActiveTab} onBack={goBack} />
+        return <Chat question={tabOptions.question} key={[session.user.id, profile?.partner_id].join('/')} session={session} profile={profile} darkMode onNavigate={setActiveTab} onBack={goBack} />
       case 'calendar':
         return <Calendar initialDay={tabOptions.date ?? null} session={session} profile={profile} />
       case 'moments':

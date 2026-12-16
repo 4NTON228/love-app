@@ -495,13 +495,15 @@ function SearchOverlay({ messages, favorites, onClose, jump, loadMore, loadingMo
 }
 
 
-export default function Chat({ session, profile, darkMode, onNavigate, onBack }) {
+export default function Chat({ question, session, profile, darkMode, onNavigate, onBack }) {
   const [messages, setMessages] = useState([])
   const [partner, setPartner] = useState(null)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [allLoaded, setAllLoaded] = useState(false)
 
+  const [suggestion, setSuggestion] = useState(null)
+  const pendingQuestion = useRef(question)
   const [newText, setNewText] = useState('')
   const [sending, setSending] = useState(false)
   const [showDown, setShowDown] = useState(false)
@@ -636,6 +638,15 @@ export default function Chat({ session, profile, darkMode, onNavigate, onBack })
       if (run === draftRun.current) sessionStorage.setItem(draftId, envelope)
     }).catch(() => {})
   }, [draftReady, draftId, newText, roomKey, editingId])
+
+  // Wait for the encrypted draft before offering a home question.
+  useEffect(() => {
+    if (!draftReady || !pendingQuestion.current) return
+    const text = pendingQuestion.current
+    pendingQuestion.current = null
+    if (newText || editingId || sending || recording || attachment) setSuggestion(text)
+    else setNewText(text)
+  }, [draftReady, editingId, newText, sending, recording, attachment])
 
   // Фильтр только своей пары (uid + partner_id)
   const history = useRef([])
@@ -1228,6 +1239,16 @@ export default function Chat({ session, profile, darkMode, onNavigate, onBack })
         {sendError && <div role="alert">{sendError} <button aria-label="Закрыть" onClick={() => setSendError('')}>×</button></div>}
       </div>}
       {jumpId && <button className="chat-older" onClick={() => setJumpId(null)}>Ищем сообщение · Отмена</button>}
+      {suggestion && draftReady && !editingId && !attachment && !recording && <div className="compose-context">
+        <button className="quote" disabled={sending} onClick={() => {
+          setNewText(value => value ? value + '\n' + suggestion : suggestion)
+          setSuggestion(null)
+          inputRef.current?.focus()
+        }}>
+          <b>{newText ? 'Добавить к черновику' : 'Вставить вопрос'}</b><span>{suggestion}</span>
+        </button>
+        <button aria-label="Убрать вопрос" onClick={() => setSuggestion(null)}><X size={20}/></button>
+      </div>}
       {(replyTo || editingId) && <div className="compose-context">
         {editingId ? <Pencil size={20}/> : <Reply size={22}/>}
         <button className="quote" onClick={() => jump(editingId || replyTo.id)}>

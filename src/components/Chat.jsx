@@ -1,10 +1,13 @@
 import { createPortal } from 'react-dom'
 import { useLayoutEffect } from 'react'
-import { Lock, Search, Plus, Mic, Image as PhotoIcon, Video, Film, ArrowUp, Mail, X } from 'lucide-react'
+import { Lock, Search, Image as PhotoIcon, Film, Mail, X, Play, Pause, Reply, Check, CheckCheck, Send, ChevronDown,
+  Copy, Pin, Bookmark, Trash2, Pencil, List, Paperclip, Smile, Camera, ChevronLeft } from 'lucide-react'
+import ChatRecorder from './ChatRecorder'
+import { describeMessage, swipeDistance, attachmentFields } from '../lib/chatActions'
 import { fetchHistory, upsertMessage } from '../lib/chatHistory'
 import './Chat.css'
 import { useChatMedia } from '../hooks/useMedia'
-import { deleteWithMedia, isPrivate, removeMedia, uploadChatFile } from '../lib/mediaUtils'
+import { compressImage, deleteWithMedia, removeMedia, uploadChatFile } from '../lib/mediaUtils'
 import { useState, useEffect, useRef, memo, useMemo, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 import { sendPushNotification } from '../lib/push'
@@ -14,16 +17,7 @@ import { messageFields, encryptMessage, safeDecryptWithKeys, isMessageEncrypted 
 const REACTIONS = ['❤️','🔥','😍','😂','👍','💔']
 const VALID_REACTIONS = new Set(REACTIONS)
 const GROUP_DIFF_SECONDS = 121
-const GRAD = 'var(--bubble-mine, linear-gradient(135deg, #d6d7dc, #8B1A2C))'
-const WAVE_H = [
-  3,5,8,6,4,7,11,15,19,22,17,13,8,5,7,12,18,24,28,24,19,14,9,
-  6,4,8,13,19,25,30,26,21,16,11,7,5,9,15,21,27,30,25,19,13,8,
-  5,8,13,18,22,26,22,17,12,7,4,6,10,14,18,13,8,5
-]
-
-/* ─────────────────────────────────────────────────────────────────────────────
- * UTILS
- * ──────────────────────────────────────────────────────────────────────────── */
+const GRAD = 'var(--bubble-mine)'
 function pad(n) { return String(n).padStart(2,'0') }
 
 function fmtTime(d) {
@@ -52,12 +46,6 @@ function fmtDuration(sec) {
   return `${mins}:${secs.toString().padStart(2, '0')}`
 }
 
-function _fmtRecordTime(sec) {
-  const mins = Math.floor(sec / 60)
-  const secs = sec % 60
-  return `${mins}:${secs.toString().padStart(2, '0')}`
-}
-
 function fmtLastSeen(ts) {
   if (!ts) return 'не в сети'
   const diff = Math.floor((Date.now() - new Date(ts).getTime()) / 1000)
@@ -74,7 +62,7 @@ function isOnline(ts) {
 
 function isSameGroup(msg1, msg2) {
   if (!msg1 || !msg2) return false
-  if (msg1.user_id !== msg2.user_id) return false
+  if (msg1.user_id !== msg2.user_id || diffDate(msg1.created_at,msg2.created_at)) return false
   const diff = Math.abs(new Date(msg2.created_at) - new Date(msg1.created_at)) / 1000
   return diff <= GROUP_DIFF_SECONDS
 }
@@ -85,21 +73,6 @@ function isLastInGroup(msg, nextMsg) {
 
 function isFirstInGroup(msg, prevMsg) {
   return !isSameGroup(prevMsg, msg)
-}
-
-function needAvatar(msg, nextMsg, uid) {
-  if (msg.user_id === uid) return false
-  if (!nextMsg) return true
-  if (nextMsg.user_id !== msg.user_id) return true
-  if (diffDate(msg.created_at, nextMsg.created_at)) return true
-  return false
-}
-
-function _shouldShowAvatar(msg, nextMsg) {
-  if (!nextMsg) return true
-  if (nextMsg.user_id !== msg.user_id) return true
-  if (diffDate(msg.created_at, nextMsg.created_at)) return true
-  return false
 }
 
 function hasValidReactions(reactions) {
@@ -127,38 +100,6 @@ function parseText(text) {
   })
 }
 
-async function compressImage(file) {
-  return new Promise((resolve,reject) => {
-    const img = new Image()
-    const objectUrl = URL.createObjectURL(file)
-    img.onerror = () => { URL.revokeObjectURL(objectUrl); reject(new Error('Invalid image')) }
-    img.src = objectUrl
-    img.onload = () => {
-      URL.revokeObjectURL(objectUrl)
-      const canvas = document.createElement('canvas')
-      const maxSize = 1280
-      let width = img.width
-      let height = img.height
-      if (width > height && width > maxSize) {
-        height = Math.round((height * maxSize) / width)
-        width = maxSize
-      } else if (height > maxSize) {
-        width = Math.round((width * maxSize) / height)
-        height = maxSize
-      }
-      canvas.width = width
-      canvas.height = height
-      const ctx = canvas.getContext('2d')
-      ctx.drawImage(img, 0, 0, width, height)
-      canvas.toBlob(resolve, 'image/jpeg', 0.85)
-    }
-  })
-}
-
-/* ─────────────────────────────────────────────────────────────────────────────
- * COMPONENTS
- * ──────────────────────────────────────────────────────────────────────────── */
-
 function Avatar({ url, size }) {
   const [err, setErr] = useState(false)
   const s = size || 40
@@ -182,7 +123,7 @@ const VideoCircle = memo(function VideoCircle({ url, isMine, time, readAt }) {
   const [playing, setPlaying] = useState(false)
   const [ended, setEnded]     = useState(false)
   const videoRef      = useRef(null)
-  const touchStart    = useRef(0)
+
 
   function toggle() {
     const v = videoRef.current
@@ -192,7 +133,7 @@ const VideoCircle = memo(function VideoCircle({ url, isMine, time, readAt }) {
       setPlaying(false)
     } else {
       if (ended) { v.currentTime = 0; setEnded(false) }
-      v.play().catch(() => {})
+      v.play().catch(() => setPlaying(false))
       setPlaying(true)
     }
   }
@@ -203,13 +144,8 @@ const VideoCircle = memo(function VideoCircle({ url, isMine, time, readAt }) {
 
   return (
     <div
-      onTouchStart={_e => { touchStart.current = Date.now() }}
-      onTouchEnd={e => {
-        const dur = Date.now() - touchStart.current
-        if (dur < 400) { e.stopPropagation(); toggle() }
-        // долгое нажатие — не перехватываем, родитель откроет контекстное меню
-      }}
-      onMouseDown={e => e.stopPropagation()}
+      className="circle-player" role="button" aria-label="Видеосообщение" tabIndex={0}
+      onKeyDown={e => { if (e.key === 'Enter') toggle() }}
       onClick={e => { e.stopPropagation(); toggle() }}
       style={{
         position: 'relative', display: 'inline-block',
@@ -224,7 +160,7 @@ const VideoCircle = memo(function VideoCircle({ url, isMine, time, readAt }) {
         boxShadow: '0 2px 16px rgba(0,0,0,0.22)'
       }}>
         <video
-          ref={videoRef}
+          ref={videoRef} onPause={() => setPlaying(false)}
           src={url}
           playsInline
           preload="metadata"
@@ -285,117 +221,35 @@ const VideoCircle = memo(function VideoCircle({ url, isMine, time, readAt }) {
   )
 })
 
-const VoiceMessage = memo(function VoiceMessage({ url, isMine, dark, duration, time, readAt }) {
-  const [playing, setPlaying]   = useState(false)
-  const [progress, setProgress] = useState(0)
-  const audioRef = useRef(null)
-  const MUTED_C = dark ? '#abacb3' : '#9A6070'
-  const BAR_W = 2, BAR_GAP = 1, BAR_MAX_H = 28
-  const svgW = WAVE_H.length * (BAR_W + BAR_GAP)
-
-  function toggle() {
-    const a = audioRef.current
-    if (!a) return
-    if (playing) { a.pause(); setPlaying(false) }
-    else {
-      a.play().catch(err => console.error('audio play error:', err))
-    }
-  }
-  useEffect(() => {
-    const a = audioRef.current
-    if (!a) return
-    const onPlay    = () => setPlaying(true)
-    const onPause   = () => setPlaying(false)
-    const onEnded   = () => { setPlaying(false); setProgress(0) }
-    const onTimeUpd = () => setProgress(a.currentTime / (a.duration || 1))
-    a.addEventListener('play',       onPlay)
-    a.addEventListener('pause',      onPause)
-    a.addEventListener('ended',      onEnded)
-    a.addEventListener('timeupdate', onTimeUpd)
-    return () => {
-      a.pause()
-      a.removeEventListener('play',       onPlay)
-      a.removeEventListener('pause',      onPause)
-      a.removeEventListener('ended',      onEnded)
-      a.removeEventListener('timeupdate', onTimeUpd)
-    }
-  }, [])
-
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10,
-      padding: '8px 14px 8px 10px', borderRadius: 18, minWidth: 220,
-      background: isMine ? 'var(--bubble-mine, linear-gradient(135deg, #d6d7dc, #8B1A2C))' : (dark ? '#17181b' : '#fff'),
-      border: isMine ? 'none' : '0.5px solid rgba(194,197,208,0.15)' }}>
-      {/* скрытый audio элемент — нужен для надёжного воспроизведения на iOS */}
-      <audio ref={audioRef} src={url} preload="none" style={{ display: 'none' }} />
-      <button onClick={toggle} style={{ width: 36, height: 36, borderRadius: '50%',
-        border: 'none', cursor: 'pointer', flexShrink: 0,
-        background: isMine ? 'rgba(255,255,255,0.22)' : 'rgba(194,197,208,0.1)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <svg viewBox="0 0 24 24" width="16" height="16" fill={isMine ? 'white' : '#d6d7dc'}>
-          {playing
-            ? <><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></>
-            : <polygon points="5,3 19,12 5,21"/>}
-        </svg>
-      </button>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <svg viewBox={`0 0 ${svgW} ${BAR_MAX_H}`} width={svgW} height={BAR_MAX_H} style={{ display: 'block', maxWidth: '100%' }}>
-          {WAVE_H.map((h, i) => (
-            <rect
-              key={i}
-              x={i * (BAR_W + BAR_GAP)}
-              y={BAR_MAX_H - h}
-              width={BAR_W}
-              height={h}
-              rx={1}
-              fill={
-                progress * WAVE_H.length > i
-                  ? (isMine ? 'rgba(255,255,255,0.92)' : '#d6d7dc')
-                  : (isMine ? 'rgba(255,255,255,0.30)' : 'rgba(194,197,208,0.22)')
-              }
-            />
-          ))}
-        </svg>
-        <div style={{ fontSize: 10, marginTop: 3, display: 'flex', alignItems: 'center', gap: 4,
-          color: isMine ? 'rgba(255,255,255,0.65)' : MUTED_C }}>
-          <span>{fmtDuration(duration || 0)} · {time}</span>
-          {isMine && (
-            readAt
-              ? <svg aria-label="Прочитано" viewBox="0 0 20 9" width="18" height="8" fill="none">
-                  <path d="M1 4.5l3 3L11 1" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
-                  <path d="M7 4.5l3 3L17 1" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
-                </svg>
-              : <svg aria-label="Отправлено" viewBox="0 0 20 9" width="18" height="8" fill="none">
-                  <path d="M1 4.5l3 3L11 1" stroke="rgba(255,255,255,0.7)" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
-                  <path d="M7 4.5l3 3L17 1" stroke="rgba(255,255,255,0.35)" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
-                </svg>
-          )}
-        </div>
-      </div>
+function VoiceMessage({url,duration}) {
+  const audio = useRef(null)
+  const [playing,play] = useState(false)
+  const [pos,seek] = useState(0)
+  const [speed,rate] = useState(1)
+  const [failed,fail] = useState(false)
+  const [length,setLength] = useState(duration || 0)
+  return <div className="voice-player">
+    <audio ref={audio} src={url} preload="metadata" onPlay={() => play(true)} onPause={() => play(false)}
+      onEnded={() => seek(0)} onTimeUpdate={e => seek(e.target.currentTime)}
+      onDurationChange={e => { if (Number.isFinite(e.target.duration)) setLength(e.target.duration) }}/>
+    <button aria-label={playing ? 'Пауза' : 'Слушать'} onClick={() => {
+      fail(false)
+      if (playing) audio.current.pause()
+      else audio.current.play().catch(() => fail(true))
+    }}>{playing ? <Pause size={18} fill="currentColor"/> : <Play size={18} fill="currentColor"/>}</button>
+    <div>
+      <input type="range" min="0" max={length || 1} step=".01" aria-label="Перемотка" value={pos}
+        onChange={e => { audio.current.currentTime = Number(e.target.value) }}/>
+      <small>{failed ? 'Ошибка воспроизведения' : fmtDuration(Math.floor(pos || length))}</small>
     </div>
-  )
-})
+    <button aria-label="Скорость воспроизведения" onClick={() => {
+      const next = speed === 2 ? 1 : speed+.5
+      audio.current.playbackRate = next
+      rate(next)
+    }}>{speed}×</button>
+  </div>
+}
 
-const ReplyPreview = memo(function ReplyPreview({ msg, isMine, dark, uid, partnerName }) {
-  const MUTED_C = dark ? '#abacb3' : '#9A6070'
-  return (
-    <div style={{ display: 'flex', gap: 6, marginBottom: 5,
-      borderLeft: '3px solid #d6d7dc', paddingLeft: 8, opacity: 0.82 }}>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 11, color: '#d6d7dc', fontWeight: 600, marginBottom: 1 }}>
-          {msg.user_id === uid ? 'Вы' : (partnerName || 'Партнёр')}
-        </div>
-        <div style={{ fontSize: 12, color: isMine ? 'rgba(255,255,255,0.72)' : MUTED_C,
-          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {msg.photo_url && !msg.text ? 'Фото' : (msg.text || '')}
-        </div>
-      </div>
-      {msg.photo_url && !isPrivate(msg.photo_url) && (
-        <img src={msg.photo_url} style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}/>
-      )}
-    </div>
-  )
-})
 
 const Reactions = memo(function Reactions({ reactions, uid, onReact, msgId, isMine, dark }) {
   const valid = Object.entries(reactions).filter(([e]) => VALID_REACTIONS.has(e))
@@ -431,237 +285,97 @@ const Reactions = memo(function Reactions({ reactions, uid, onReact, msgId, isMi
   )
 })
 
-const TextBubble = memo(function TextBubble({ msg, isMine, dark, radius, bg, color, replyData, uid, partnerName, onPhotoOpen }) {
-  const onlyPhoto = msg.photo_url && !msg.text && !msg._decryptFailed
-  if (msg._decryptFailed) {
-    return (
-      <div style={{
-        display: 'inline-flex', alignItems: 'center', gap: 6,
-        padding: '8px 12px', background: bg, borderRadius: radius,
-        border: '0.5px solid rgba(194,197,208,0.3)', maxWidth: 'min(73vw,340px)',
-        fontSize: 13, color: dark ? 'rgba(239,240,244,0.5)' : 'rgba(28,10,14,0.45)',
-        fontStyle: 'italic',
-      }}>
-        🔒 Не удалось расшифровать сообщение
-      </div>
-    )
+const Message = memo(function Message({ msg:raw, roomKeys, isMine, dark, uid, partnerName,
+  actions, onPhotoOpen, isFirst, isLast, replyData }) {
+  const ref = useRef(null)
+  const { message:msg, waiting, failed, retry } = useChatMedia(raw, roomKeys, ref)
+  const press = useRef(null)
+  const suppress = useRef(false)
+  const lastTap = useRef(0)
+  const [offset,setOffset] = useState(0)
+  useEffect(() => () => clearTimeout(press.current?.timer), [])
+
+  function cancel() {
+    clearTimeout(press.current?.timer)
+    press.current = null
+    setOffset(0)
   }
-  return (
-    <div style={{
-      display: 'inline-block',
-      padding: onlyPhoto && !replyData ? 4 : '9px 13px 7px',
-      background: bg,
-      color: color,
-      borderRadius: radius,
-      border: isMine ? 'none' : `0.5px solid rgba(194,197,208,0.15)`,
-      boxShadow: dark ? '0 1px 4px rgba(0,0,0,0.18)' : '0 1px 4px rgba(0,0,0,0.08)',
-      fontSize: 15, lineHeight: 1.45,
-      wordBreak: 'break-word', whiteSpace: 'pre-wrap',
-      maxWidth: 'min(73vw,340px)',
-      animation: 'msgIn 0.2s ease both',
-    }}>
-      {replyData && (
-        <ReplyPreview msg={replyData} isMine={isMine} dark={dark} uid={uid} partnerName={partnerName} />
-      )}
-      {msg.photo_url && (
-        <img
-          src={msg.photo_url}
-          alt=""
-          loading="lazy"
-          onClick={e => { e.stopPropagation(); onPhotoOpen?.(msg.photo_url) }}
-          onError={e => { e.target.style.display = 'none' }}
-          style={{
-            maxWidth: '100%', maxHeight: 280,
-            borderRadius: msg.text ? 10 : 14,
-            display: 'block', marginBottom: msg.text ? 6 : 0,
-            marginTop: replyData ? 6 : 0,
-            cursor: 'pointer',
-          }}
-        />
-      )}
-      {msg.text && (
-        <span>{parseText(msg.text)}</span>
-      )}
-      <div style={{
-        fontSize: 11, opacity: 0.83, float:'right', margin:'6px 0 0 10px',
-        display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 3
-      }}>
-        {msg.edited_at && <span style={{ fontSize: 10 }}>ред.</span>}
-        {fmtTime(msg.created_at)}
-        {isMine && (
-          msg.read_at
-            ? <svg aria-label="Прочитано" viewBox="0 0 20 9" width="20" height="9" fill="none">
-                <path d="M1 4.5l3 3L11 1" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
-                <path d="M7 4.5l3 3L17 1" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
-              </svg>
-            : <svg aria-label="Отправлено" viewBox="0 0 20 9" width="20" height="9" fill="none">
-                <path d="M1 4.5l3 3L11 1" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
-                <path d="M7 4.5l3 3L17 1" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" opacity="0"/>
-              </svg>
-        )}
-      </div>
-    </div>
-  )
-})
-
-const Message = memo(function Message({
-  msg: raw, roomKeys, isMine, dark, uid, partnerName, partnerAvatar: _partnerAvatar,
-  onLongPress, onReact, onReply, onPhotoOpen,
-  isFirst: _isFirst, isLast, showAv: _showAv,
-  messages,
-}) {
-  const readAt = raw.read_at || null
-  const timerRef    = useRef(null)
-  const movedRef    = useRef(false)
-  const posRef      = useRef({ x: 0, y: 0 })
-  const lastTap     = useRef(0)
-  const bubbleRef   = useRef(null)
-  const { message: msg, waiting, failed, retry } = useChatMedia(raw, roomKeys, bubbleRef)
-  const swipeStartX = useRef(0)
-  const swipingRef  = useRef(false)
-  const isTouchRef  = useRef(false)
-  const [swipeDx, setSwipeDx] = useState(0)
-
-  const replyData = useMemo(() =>
-    msg.reply_to_id ? (messages?.find(m => m.id === msg.reply_to_id) || null) : null
-  , [msg.reply_to_id, messages])
-
-  const radius = isMine
-    ? (isLast ? '18px 18px 4px 18px' : '18px 18px 8px 18px')
-    : (isLast ? '18px 18px 18px 4px' : '18px 18px 18px 8px')
-
-  const bubbleBg    = isMine ? 'var(--bubble-mine, linear-gradient(135deg, #d6d7dc, #8B1A2C))' : (dark ? '#202125' : '#FFFFFF')
-  const bubbleColor = isMine ? 'white' : (dark ? '#f6f6f8' : '#1C0A0E')
-
-  function startPress(x, y) {
-    movedRef.current = false
-    posRef.current = { x, y }
-    timerRef.current = setTimeout(() => {
-      if (!movedRef.current) {
-        navigator.vibrate?.(8)
-        onLongPress(msg)
-      }
-    }, 490)
+  function down(e) {
+    if (!e.isPrimary || e.button !== 0) return cancel()
+    suppress.current = false
+    if (e.target.closest('button,a,input,video[controls]')) return
+    const p = { x:e.clientX, y:e.clientY, dx:0, id:e.pointerId }
+    press.current = p
+    p.timer = setTimeout(() => {
+      suppress.current = true
+      lastTap.current = 0
+      cancel()
+      navigator.vibrate?.(8)
+      actions.current.onLongPress(raw)
+    },440)
   }
-  function onMovePress(e) {
-    const t = e.touches?.[0] || e
-    if (Math.abs(t.clientX - posRef.current.x) > 10 || Math.abs(t.clientY - posRef.current.y) > 10) {
-      movedRef.current = true
-      clearTimeout(timerRef.current)
+  function move(e) {
+    const p = press.current
+    if (!p || e.pointerId !== p.id) return
+    const dx = e.clientX-p.x, dy = e.clientY-p.y
+    if (Math.hypot(dx,dy) < 9 && !p.moved) return
+    clearTimeout(p.timer)
+    suppress.current = p.moved = true
+    if (Math.abs(dy) > Math.abs(dx)) return cancel()
+    p.dx = swipeDistance(dx,dy)
+    setOffset(p.dx)
+  }
+  function up(e) {
+    const p = press.current
+    if (!p || e.pointerId !== p.id) return
+    cancel()
+    if (p.dx >= 52) {
+      navigator.vibrate?.(8)
+      actions.current.onReply(raw.id)
     }
-  }
-  function endPress() { clearTimeout(timerRef.current) }
-  function handleTap() {
+    if (p.moved || e.target.closest('img,video,.circle-player')) { lastTap.current = 0; return }
     const now = Date.now()
-    if (now - lastTap.current < 300) onReact(msg.id, '❤️')
-    lastTap.current = now
+    if (now - lastTap.current < 310) {
+      actions.current.addReact(raw.id,'❤️')
+      lastTap.current = 0
+    } else lastTap.current = now
   }
-
-  // swipe to reply
-  function onSwipeStart(e) {
-    swipeStartX.current = e.touches[0].clientX
-    swipingRef.current = true
-  }
-  function onSwipeMove(e) {
-    if (!swipingRef.current) return
-    const dx = e.touches[0].clientX - swipeStartX.current
-    const rightDir = isMine ? dx < 0 : dx > 0
-    if (!rightDir) return
-    const clamped = Math.min(Math.abs(dx), 68) * (isMine ? -1 : 1)
-    setSwipeDx(clamped)
-    if (bubbleRef.current) bubbleRef.current.style.transform = `translateX(${clamped}px)`
-  }
-  function onSwipeEnd() {
-    if (!swipingRef.current) return
-    swipingRef.current = false
-    if (Math.abs(swipeDx) >= 55) {
-      navigator.vibrate?.(10)
-      onReply?.(msg.id)
-    }
-    setSwipeDx(0)
-    if (bubbleRef.current) {
-      bubbleRef.current.style.transition = 'transform 0.2s cubic-bezier(0.25,1,0.5,1)'
-      bubbleRef.current.style.transform  = 'translateX(0)'
-      setTimeout(() => { if (bubbleRef.current) bubbleRef.current.style.transition = '' }, 220)
-    }
-  }
-
-  return (
-    <div style={{ position: 'relative', WebkitUserSelect: 'none', userSelect: 'none' }}>
-      {/* reply arrow hint */}
-      {Math.abs(swipeDx) > 18 && (
-        <div style={{
-          position: 'absolute', top: '50%', transform: 'translateY(-50%)',
-          [isMine ? 'right' : 'left']: Math.abs(swipeDx) + 6,
-          width: 26, height: 26, borderRadius: '50%',
-          background: 'rgba(194,197,208,0.18)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          opacity: Math.min(Math.abs(swipeDx) / 55, 1),
-          pointerEvents: 'none', zIndex: 1,
-        }}>
-          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="#d6d7dc" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-            <polyline points="9 17 4 12 9 7"/><line x1="20" y1="12" x2="4" y2="12"/>
-          </svg>
-        </div>
-      )}
-
-      <div
-        ref={bubbleRef}
-        onTouchStart={e => { isTouchRef.current = true; const t = e.touches[0]; startPress(t.clientX, t.clientY); onSwipeStart(e) }}
-        onTouchMove={e => { onMovePress(e); onSwipeMove(e) }}
-        onTouchEnd={() => { endPress(); handleTap(); onSwipeEnd(); setTimeout(() => { isTouchRef.current = false }, 500) }}
-        onTouchCancel={() => { endPress(); onSwipeEnd(); setTimeout(() => { isTouchRef.current = false }, 500) }}
-        onMouseDown={e => { if (!isTouchRef.current) startPress(e.clientX, e.clientY) }}
-        onMouseMove={e => { if (!isTouchRef.current) onMovePress(e) }}
-        onMouseUp={() => { if (!isTouchRef.current) { endPress(); handleTap() } }}
-        onMouseLeave={endPress}
-        onContextMenu={e => { e.preventDefault(); onLongPress(msg) }}
-      >
-        {waiting ? (
-          <button type="button" disabled={!failed} onClick={retry}
-            style={{ border: 0, borderRadius: 16, padding: 14, color: bubbleColor, background: bubbleBg }}>
-            {failed ? 'Вложение недоступно · Повторить' : 'Открываем вложение…'}
-          </button>
-        ) : msg.is_video_circle && msg.video_url ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: isMine ? 'flex-end' : 'flex-start' }}>
-            {replyData && (
-              <div style={{
-                padding: '7px 12px', borderRadius: 14, maxWidth: 220,
-                background: isMine ? 'linear-gradient(135deg,#d6d7dc,#8B1A2C)' : (dark ? '#17181b' : '#fff'),
-                border: isMine ? 'none' : '0.5px solid rgba(194,197,208,0.15)',
-              }}>
-                <ReplyPreview msg={replyData} isMine={isMine} dark={dark} uid={uid} partnerName={partnerName} />
-              </div>
-            )}
-            <VideoCircle url={msg.video_url} isMine={isMine} time={fmtTime(msg.created_at)} readAt={readAt} />
-          </div>
-        ) : msg.is_voice && msg.audio_url ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {replyData && (
-              <div style={{
-                padding: '7px 12px', borderRadius: 14, maxWidth: 240,
-                background: isMine ? 'linear-gradient(135deg,#d6d7dc,#8B1A2C)' : (dark ? '#17181b' : '#fff'),
-                border: isMine ? 'none' : '0.5px solid rgba(194,197,208,0.15)',
-              }}>
-                <ReplyPreview msg={replyData} isMine={isMine} dark={dark} uid={uid} partnerName={partnerName} />
-              </div>
-            )}
-            <VoiceMessage url={msg.audio_url} isMine={isMine} duration={msg.duration} time={fmtTime(msg.created_at)} dark={dark} readAt={readAt} />
-          </div>
-        ) : (
-          <TextBubble
-            msg={msg} isMine={isMine} dark={dark} radius={radius} bg={bubbleBg} color={bubbleColor}
-            replyData={replyData} uid={uid} partnerName={partnerName} onPhotoOpen={onPhotoOpen}
-          />
-        )}
-
-        {hasValidReactions(msg.reactions) && (
-          <Reactions reactions={msg.reactions} uid={uid} onReact={onReact} msgId={msg.id} isMine={isMine} dark={dark} />
-        )}
+  const compact = raw.is_video_circle && msg.video_url && !waiting
+  return <div className={'message-line ' + (isMine ? 'out ' : 'in ') + (isFirst ? 'first ' : '') + (isLast ? 'last' : '')}>
+    {offset > 12 && <span className="reply-arrow" style={{opacity:Math.min(1,offset/52)}}><Reply size={18}/></span>}
+    <div ref={ref} className="message-body" tabIndex={0} style={{transform:offset ? 'translateX(-'+offset+'px)' : undefined}}
+      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}
+      onPointerLeave={e => { if (e.pointerType === 'mouse') cancel() }}
+      onClickCapture={e => { if (suppress.current && e.detail) { e.preventDefault(); e.stopPropagation() } }}
+      onKeyDown={e => { if (e.target === e.currentTarget && ['Enter','ContextMenu'].includes(e.key)) { e.preventDefault(); actions.current.onLongPress(raw) } }}
+      onContextMenu={e => { e.preventDefault(); cancel(); actions.current.onLongPress(raw) }}>
+      <div className={'msg-bubble' + (compact ? ' circle' : '')}>
+        {raw.reply_to_id && <button className="quote" onClick={() => actions.current.jump(raw.reply_to_id)}>
+          <b>{replyData ? replyData.user_id === uid ? 'Вы' : partnerName : 'Ответ на сообщение'}</b>
+          <span>{replyData ? describeMessage(replyData) : 'Перейти к оригиналу'}</span>
+        </button>}
+        {waiting ? <button className="media-wait" disabled={!failed} onClick={retry}>
+          {failed ? 'Вложение недоступно · Повторить' : 'Загружаем…'}
+        </button> : compact ?
+          <VideoCircle url={msg.video_url} isMine={isMine} time={fmtTime(msg.created_at)} readAt={msg.read_at}/>
+          : msg.is_voice && msg.audio_url ?
+          <VoiceMessage url={msg.audio_url} duration={msg.duration}/>
+          : <>
+            {msg.video_url && <video src={msg.video_url} controls playsInline preload="metadata"/>}
+            {msg.photo_url && <img src={msg.photo_url} alt="Фото" loading="lazy" draggable={false}
+              onClick={() => onPhotoOpen(msg.photo_url)}/>}
+          </>}
+        {raw._decryptFailed ? <small>Не удалось расшифровать сообщение</small> : raw.text && <span className="msg-text">{parseText(raw.text)}</span>}
+        {!compact && <span className="msg-time">
+          {raw.edited_at && 'ред. '}{fmtTime(raw.created_at)}
+          {isMine && (raw.read_at ? <CheckCheck size={16} aria-label="Прочитано"/> : <Check size={15} aria-label="Отправлено"/>)}
+        </span>}
       </div>
+      {hasValidReactions(raw.reactions) && <Reactions reactions={raw.reactions} uid={uid} onReact={(id,emoji) => actions.current.addReact(id,emoji)} msgId={raw.id} isMine={isMine} dark={dark}/>}
     </div>
-  )
+  </div>
 })
+
 
 const PhotoLightbox = memo(function PhotoLightbox({ url, onClose }) {
   useEffect(() => {
@@ -694,203 +408,91 @@ const PhotoLightbox = memo(function PhotoLightbox({ url, onClose }) {
   )
 })
 
-const ContextMenu = memo(function ContextMenu({ menu, favorite, onFavorite, dark, onClose, onEdit, onDelete, onPin, onCopy: _onCopy, onReply, onReact }) {
-  if (!menu) return null
-
-  const menuBg    = dark ? '#17181b' : '#fff'
-  const menuColor = dark ? '#f6f6f8' : '#1C0A0E'
-  const divColor  = dark ? 'rgba(203,206,214,0.1)' : 'rgba(194,197,208,0.08)'
-
-  const btnStyle = {
-    width: '100%', padding: '13px 18px',
-    display: 'flex', alignItems: 'center', gap: 13,
-    background: 'none', border: 'none', borderBottom: `0.5px solid ${divColor}`,
-    cursor: 'pointer', fontSize: 15, color: menuColor,
-    textAlign: 'left', fontFamily: 'inherit',
-  }
-
-  const Icon = ({ d, stroke }) => (
-    <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke={stroke || '#d6d7dc'} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-      <path d={d} />
-    </svg>
-  )
-
-  return (
-    <>
-      <div
-        onClick={onClose}
-        style={{ position: 'fixed', inset: 0, zIndex: 300, background: 'rgba(0,0,0,0.45)', backdropFilter: 'blur(8px)' }}
-      />
-      <div style={{
-        position: 'fixed', top: '50%', left: '50%',
-        transform: 'translate(-50%, -50%)',
-        zIndex: 301,
-        background: menuBg,
-        borderRadius: 22,
-        overflowY: 'auto', maxHeight:'85dvh',
-        minWidth: 252,
-        maxWidth: 'calc(100vw - 48px)',
-        boxShadow: dark
-          ? '0 16px 56px rgba(0,0,0,0.6), 0 0 0 0.5px rgba(203,206,214,0.18)'
-          : '0 16px 56px rgba(0,0,0,0.18), 0 0 0 0.5px rgba(194,197,208,0.12)',
-        animation: 'ctxIn 0.18s cubic-bezier(0.34,1.56,0.64,1) both'
-      }}>
-        {/* Реакции */}
-        <div style={{
-          display: 'flex', justifyContent: 'space-around',
-          padding: '12px 8px 10px',
-          borderBottom: `0.5px solid ${divColor}`,
-        }}>
-          {REACTIONS.map(r => (
-            <button
-              key={r}
-              onClick={() => { onReact(menu.msgId, r); onClose() }}
-              style={{ fontSize: 24, padding: '4px 6px', background: 'none', border: 'none', cursor: 'pointer', borderRadius: 10, transition: 'transform 0.12s' }}
-              onMouseEnter={e => { e.currentTarget.style.transform = 'scale(1.35)' }}
-              onMouseLeave={e => { e.currentTarget.style.transform = 'scale(1)' }}
-            >{r}</button>
-          ))}
-        </div>
-
-        {/* Действия */}
-        <button style={btnStyle} onClick={() => { onReply(menu.msgId); onClose() }}>
-          <Icon d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
-          Ответить
-        </button>
-
-        <button style={btnStyle} onClick={() => { onFavorite(menu.msgId); onClose() }}>
-          <Icon d="M5 3h14v18l-7-5-7 5z" />
-          {favorite ? 'Убрать из избранного' : 'В избранное'}
-        </button>
-        {menu.isMe && menu.text && (
-          <button style={btnStyle} onClick={() => { onEdit(menu.msgId, menu.text); onClose() }}>
-            <Icon d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.1 2.1 0 013 3L12 15l-4 1 1-4z" />
-            Редактировать
-          </button>
-        )}
-
-        {menu.text && (
-          <button style={btnStyle} onClick={() => { navigator.clipboard?.writeText(menu.text); onClose() }}>
-            <Icon d="M8 4H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2h-2M16 2H8a2 2 0 00-2 2v0a2 2 0 002 2h8a2 2 0 002-2v0a2 2 0 00-2-2z" />
-            Копировать
-          </button>
-        )}
-
-        <button
-          style={{ ...btnStyle, borderBottom: menu.isMe ? `0.5px solid ${divColor}` : 'none' }}
-          onClick={() => { onPin(menu.msgId); onClose() }}
-        >
-          <Icon d="M12 17v5M5 17h14v-1.76a2 2 0 00-1.11-1.79l-1.78-.9A2 2 0 0115 10.76V6h1a2 2 0 000-4H8a2 2 0 000 4h1v4.76a2 2 0 01-1.11 1.79l-1.78.9A2 2 0 005 15.24V17z" />
-          {menu.isPinned ? 'Открепить' : 'Закрепить'}
-        </button>
-
-        {menu.isMe && (
-          <button
-            style={{ ...btnStyle, color: '#E0404A', borderBottom: 'none' }}
-            onClick={() => { onDelete(menu.msgId); onClose() }}
-          >
-            <Icon d="M3 6h18M19 6l-1 14H6L5 6M10 11v6M14 11v6M9 6V4h6v2" stroke="#E0404A" />
-            Удалить
-          </button>
-        )}
-      </div>
-    </>
-  )
-})
-
-const SearchOverlay = memo(function SearchOverlay({ messages, favorites, dark, onClose, loadMore, loadingMore, allLoaded }) {
-  const [query, setQuery] = useState('')
-  const [idx, setIdx]     = useState(0)
-  const [savedOnly, setSavedOnly] = useState(false)
-
-  const SURF_S  = dark ? '#17181b' : '#FFFFFF'
-  const INK_S   = dark ? '#f6f6f8' : '#1C0A0E'
-  const MUTED_S = dark ? '#abacb3' : '#9A6070'
-  const BDR_S   = dark ? 'rgba(203,206,214,0.18)' : 'rgba(194,197,208,0.13)'
-
-  const results = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    if (!q && !savedOnly) return []
-    return messages.filter(m => (!savedOnly || favorites.includes(m.id)) && (!q || m.text?.toLowerCase().includes(q)))
-  }, [query, messages, favorites, savedOnly])
-
-  const goTo = useCallback((i) => {
-    const msg = results[i]; if (!msg) return
-    setIdx(i)
-    document.querySelector(`[data-msg-id="${msg.id}"]`)
-      ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  }, [results])
-
+function ContextMenu({ msg, uid, favorite, onFavorite, onClose, onEdit, onDelete, onPin, onCopy, onReply, onReact }) {
+  const [confirm, ask] = useState(false)
+  // The finger that opened this menu can lift over an action. Only a fresh
+  // press inside the menu (or keyboard activation) should trigger it.
+  const menuPress = useRef(false)
+  const mine = msg.user_id === uid
   useEffect(() => {
-    const fn = e => {
-      if (e.key === 'Escape') onClose()
-      if (e.key === 'ArrowUp')   { e.preventDefault(); goTo(Math.max(0, idx - 1)) }
-      if (e.key === 'ArrowDown') { e.preventDefault(); goTo(Math.min(results.length - 1, idx + 1)) }
-    }
-    window.addEventListener('keydown', fn)
-    return () => window.removeEventListener('keydown', fn)
-  }, [idx, results.length, onClose, goTo])
-
-  function highlight(text) {
-    if (!text || !query.trim()) return text || ''
-    const safe = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    return text.split(new RegExp('(' + safe + ')', 'gi')).map((part, i) =>
-      i % 2 ? <mark key={i} style={{ background: '#f2f2f3', borderRadius: 3 }}>{part}</mark> : part)
+    const key = e => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown',key)
+    return () => window.removeEventListener('keydown',key)
+  },[onClose])
+  function act(fn) {
+    onClose()
+    fn(msg.id)
   }
-
-  return (
-    <div style={{ position: 'absolute', inset: 0, zIndex: 50, background: SURF_S, display: 'flex', flexDirection: 'column' }}>
-      <div style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 10,
-        borderBottom: `0.5px solid ${BDR_S}`, flexShrink: 0 }}>
-        <button onClick={onClose} style={{ background: 'none', border: 'none',
-          cursor: 'pointer', color: '#d6d7dc', fontSize: 22, lineHeight: 1, padding: '2px 4px' }}>←</button>
-        <input autoFocus value={query} onChange={e => { setQuery(e.target.value); setIdx(0) }}
-          placeholder="Поиск по сообщениям..."
-          style={{ flex: 1, minWidth: 0, border: 'none', background: 'none', fontSize: 16,
-            color: INK_S, outline: 'none', fontFamily: "'DM Sans',sans-serif" }}/>
-        {results.length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-            <span style={{ fontSize: 12, color: MUTED_S }}>{idx + 1}/{results.length}</span>
-            <button onClick={() => goTo(Math.max(0, idx - 1))}
-              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#d6d7dc', fontSize: 18 }}>↑</button>
-            <button onClick={() => goTo(Math.min(results.length - 1, idx + 1))}
-              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#d6d7dc', fontSize: 18 }}>↓</button>
-          </div>
-        )}
-      </div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', gap: 8 }}>
-        <button aria-pressed={savedOnly} onClick={() => { setSavedOnly(!savedOnly); setIdx(0) }}
-          style={{ padding: '9px 14px', borderRadius: 20, color: savedOnly ? 'white' : INK_S, background: savedOnly ? GRAD : 'transparent', border: '1px solid #57585c' }}>
-          ★ Избранное
-        </button>
-        {!allLoaded && <button onClick={loadMore} disabled={loadingMore} style={{ border: 0, color: INK_S, background: 'none' }}>
-          {loadingMore ? 'Загрузка…' : 'Искать в более ранних'}
-        </button>}
-      </div>
-      <div style={{ flex: 1, overflowY: 'auto', WebkitOverflowScrolling: 'touch' }}>
-        {(query || savedOnly) && results.length === 0 && (
-          <div style={{ textAlign: 'center', padding: '40px 20px', color: MUTED_S, fontSize: 14 }}>
-            {savedOnly ? 'В загруженной переписке нет подходящих закладок. Удерживайте сообщение, чтобы добавить его в избранное на этом устройстве.' : 'Ничего не найдено'}
-          </div>
-        )}
-        {results.map((msg, i) => (
-          <div key={msg.id} onClick={() => { goTo(i); onClose() }} style={{
-            padding: '10px 16px', borderBottom: `0.5px solid ${BDR_S}`,
-            background: i === idx ? 'rgba(194,197,208,0.08)' : 'none', cursor: 'pointer' }}>
-            <div style={{ fontSize: 11, color: '#d6d7dc', marginBottom: 3 }}>{fmtDateSep(msg.created_at)}</div>
-            <div style={{ fontSize: 14, color: INK_S, overflowWrap: 'anywhere' }}>
-              {highlight(msg.text || (msg.photo_url ? 'Фото' : msg.is_voice ? 'Аудио' : msg.is_video_circle ? 'Видео' : 'Сообщение'))}
-            </div>
-          </div>
-        ))}
+  return <div className="msg-layer"
+    onPointerDownCapture={() => { menuPress.current = true }}
+    onPointerCancelCapture={() => { menuPress.current = false }}
+    onClickCapture={e => {
+      if (e.detail && !menuPress.current) { e.preventDefault(); e.stopPropagation() }
+      menuPress.current = false
+    }}
+    onClick={e => { if (e.target === e.currentTarget) onClose() }}>
+    <div className={'msg-menu '+(mine ? 'mine' : '')} role="dialog" aria-modal="true" aria-label="Действия с сообщением">
+      {!confirm && <div className="quick-reactions">{REACTIONS.map(emoji =>
+        <button key={emoji} aria-pressed={!!msg.reactions?.[emoji]?.includes(uid)} onClick={() => act(id => onReact(id,emoji))}>{emoji}</button>
+      )}</div>}
+      <div className="msg-excerpt">{describeMessage(msg)}</div>
+      <div className="msg-actions">
+        {confirm ? <>
+          <button className="danger" onClick={() => act(onDelete)}><Trash2/>Удалить у обоих</button>
+          <button onClick={onClose}><X/>Отмена</button>
+        </> : <>
+          <button onClick={() => act(onReply)}><Reply/>Ответить</button>
+          {msg.text && !msg._decryptFailed && <button onClick={() => act(() => onCopy(msg.text))}><Copy/>Копировать</button>}
+          {mine && msg.text && !msg._decryptFailed && <button onClick={() => act(id => onEdit(id,msg.text))}><Pencil/>Изменить</button>}
+          <button onClick={() => act(onPin)}><Pin/>{msg.is_pinned ? 'Открепить' : 'Закрепить'}</button>
+          <button onClick={() => act(onFavorite)}><Bookmark/>{favorite ? 'Убрать из избранного' : 'В избранное'}</button>
+          {mine && <button className="danger" onClick={() => ask(true)}><Trash2/>Удалить</button>}
+        </>}
       </div>
     </div>
-  )
-})
+  </div>
+}
 
-/* ─────────────────────────────────────────────────────────────────────────────
- * CHAT */
-export default function Chat({ session, profile, darkMode, onNavigate }) {
+function SearchOverlay({ messages, favorites, onClose, jump, loadMore, loadingMore, allLoaded, initial }) {
+  const [query, setQuery] = useState('')
+  const [filter,setFilter] = useState(initial)
+  const q = query.trim().toLowerCase()
+  const results = useMemo(() => messages.filter(m => {
+    if (filter === 'Избранное' && !favorites.includes(m.id)) return false
+    if (filter === 'Медиа' && !m.video_url && !m.photo_url) return false
+    if (filter === 'Голосовые' && !m.is_voice) return false
+    if (filter === 'Закреплённые' && !m.is_pinned) return false
+    return !q || describeMessage(m).toLowerCase().includes(q)
+  }).reverse(),[q,filter,messages,favorites])
+  function go(id) { onClose(); jump(id) }
+  return <div className="chat-search" role="dialog" aria-label="Поиск по чату" onKeyDown={e => {
+    if (e.key === 'Escape') onClose()
+    if (e.key === 'Enter' && e.target.tagName === 'INPUT' && results.length) go(results[0].id)
+  }}>
+    <header>
+      <button aria-label="Закрыть поиск" onClick={onClose}><ChevronLeft/></button>
+      <input autoFocus={initial === 'Все'} type="search" value={query} onChange={e => setQuery(e.target.value)}
+        placeholder="Поиск по чату" aria-label="Поиск по чату"/>
+    </header>
+    <div className="search-tabs">{['Все','Медиа','Голосовые','Избранное','Закреплённые'].map(t =>
+      <button aria-pressed={filter === t} key={t} onClick={() => setFilter(t)}>{t}</button>)}</div>
+    <div className="search-results">
+      {!results.length && <p>В загруженных сообщениях ничего не найдено</p>}
+      {results.map(m => {
+        const title = describeMessage(m)
+        const i = q ? title.toLowerCase().indexOf(q) : -1
+        return <button key={m.id} onClick={() => go(m.id)}>
+          <small>{fmtDateSep(m.created_at)} · {fmtTime(m.created_at)}</small>
+          <span>{i < 0 ? title : <>{title.slice(Math.max(0,i-24),i)}<mark>{title.slice(i,i+q.length)}</mark>{title.slice(i+q.length)}</>}</span>
+        </button>
+      })}
+      {!allLoaded && <button onClick={loadMore} disabled={loadingMore}>{loadingMore ? 'Загрузка…' : 'Искать в более ранних'}</button>}
+    </div>
+  </div>
+}
+
+
+export default function Chat({ session, profile, darkMode, onNavigate, onBack }) {
   const [messages, setMessages] = useState([])
   const [partner, setPartner] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -905,11 +507,13 @@ export default function Chat({ session, profile, darkMode, onNavigate }) {
   const [partnerRecording, setPartnerRecording] = useState(null) // 'voice' | 'video' | null
   const broadcastRef = useRef(null)
 
-  const [photoFile, setPhotoFile] = useState(null)
-  const [photoPreview, setPhotoPreview] = useState(null)
-  const [recording, setRecording] = useState(false)
-  const [voiceRec, setVoiceRec] = useState(false)
-  const [recordSeconds, setRecordSeconds] = useState(0)
+  const [attachment,setAttachment] = useState(null)
+  const [source,setSource] = useState(null)
+  const preview = source?.media === attachment ? source?.url : undefined
+  const [recording,setRecording] = useState(false)
+  const [emojiOpen,setEmojiOpen] = useState(false)
+  const [jumpId,setJumpId] = useState(null)
+  const byId = useMemo(() => new Map(messages.map(m => [m.id,m])),[messages])
 
   const [editingId, setEditingId] = useState(null)
   const [replyTo, setReplyTo] = useState(null)
@@ -920,18 +524,8 @@ export default function Chat({ session, profile, darkMode, onNavigate }) {
   const listRef = useRef(null)
   const photoRef = useRef(null)
   const videoFileRef = useRef(null)
-  const previewVidRef = useRef(null)
-  const recorderRef = useRef(null)
-  const chunksRef = useRef([])
-  const streamRef = useRef(null)
-  const cancelledRef = useRef(false)
+  const cameraRef = useRef(null)
   const typingTimer = useRef(null)
-  const recTimer = useRef(null)
-  const voiceRecRef = useRef(null)
-  const voiceChunks = useRef([])
-  const voiceStream = useRef(null)
-  const voiceSecRef = useRef(0)
-  const voiceCancelledRef = useRef(false)
 
   // ── E2EE ────────────────────────────────────────────────────────────────────
   const { roomKey, roomKeys, cryptoError, refreshKeys } = useCrypto(session, profile)
@@ -990,9 +584,7 @@ export default function Chat({ session, profile, darkMode, onNavigate }) {
   const SURF = dark ? '#17181b' : '#FFFFFF'
   const INK = dark ? '#f6f6f8' : '#1C0A0E'
   const MUTED = dark ? '#acafb8' : '#845967'
-  const BDR = dark ? 'rgba(203,206,214,0.18)' : 'rgba(194,197,208,0.13)'
   const ROSE = 'var(--rose, #d6d7dc)'
-  const GRAD = 'var(--bubble-mine, linear-gradient(135deg, #d6d7dc, #8B1A2C))'
   const uid = session?.user?.id
   const pid = profile?.partner_id
   const favId = ['love.saved', uid, pid].join('.')
@@ -1046,8 +638,6 @@ export default function Chat({ session, profile, darkMode, onNavigate }) {
   const refreshId = useRef(0)
   const retryRefresh = useRef(null)
   const mounted = useRef(true)
-  const videoTimeout = useRef(null)
-  const requestingMedia = useRef(false)
   const morePending = useRef(false)
   const atBottom = useRef(true)
   const anchor = useRef(null)
@@ -1072,7 +662,7 @@ export default function Chat({ session, profile, darkMode, onNavigate }) {
     if (!field) return
     field.style.height = 'auto'
     field.style.height = Math.min(field.scrollHeight, 120) + 'px'
-  }, [newText, loading, recording, voiceRec])
+  }, [newText, loading, recording])
 
   useEffect(() => {
     const viewport = window.visualViewport
@@ -1091,6 +681,8 @@ export default function Chat({ session, profile, darkMode, onNavigate }) {
     }
     const observer = new ResizeObserver(adjust)
     observer.observe(listRef.current)
+    const thread = listRef.current.querySelector('.chat-history')
+    if (thread) observer.observe(thread)
     viewport?.addEventListener('resize', adjust)
     viewport?.addEventListener('scroll', adjust)
     return () => {
@@ -1153,7 +745,7 @@ export default function Chat({ session, profile, darkMode, onNavigate }) {
       if (node) anchor.current = { node, y:node.getBoundingClientRect().top }
       setMessages(prev => [...batch, ...prev])
       setAllLoaded(complete)
-    } catch { setSendError('Не удалось загрузить историю. Попробуйте ещё раз.') }
+    } catch { setJumpId(null); setSendError('Не удалось загрузить историю. Попробуйте ещё раз.') }
     finally { morePending.current = false; setLoadingMore(false) }
   }
 
@@ -1274,7 +866,7 @@ export default function Chat({ session, profile, darkMode, onNavigate }) {
       .subscribe()
 
     // Broadcast канал для typing + записи (без задержки DB)
-    let typingExpiry
+    let typingExpiry, recordingExpiry
     const bcChannel = supabase.channel('activity:' + [uid, partner.id].sort().join(':'))
       .on('broadcast', { event: 'typing' }, ({ payload }) => {
         if (payload.userId !== partner.id) return
@@ -1283,28 +875,23 @@ export default function Chat({ session, profile, darkMode, onNavigate }) {
         typingExpiry = setTimeout(() => setPartnerTyping(false), 5000)
       })
       .on('broadcast', { event: 'recording' }, ({ payload }) => {
-        if (payload.userId === partner.id) setPartnerRecording(payload.kind || null)
+        if (payload.userId !== partner.id) return
+        setPartnerRecording(payload.kind || null)
+        clearTimeout(recordingExpiry)
+        if (payload.kind) recordingExpiry = setTimeout(() => setPartnerRecording(null), payload.kind === 'video' ? 65000 : 605000)
       })
       .subscribe()
     broadcastRef.current = bcChannel
 
     return () => {
       clearTimeout(typingExpiry)
+      clearTimeout(recordingExpiry)
       bcChannel.send({ type:'broadcast', event:'recording', payload:{ userId:uid, kind:null } })
       supabase.removeChannel(typingChannel)
       supabase.removeChannel(bcChannel)
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [partner?.id])
-
-  // подключаем стрим к превью-видео ПОСЛЕ того как recording=true и элемент отрендерился
-  useEffect(() => {
-    if (recording && streamRef.current && previewVidRef.current) {
-      previewVidRef.current.srcObject = streamRef.current
-      previewVidRef.current.muted = true
-      previewVidRef.current.play().catch(() => {})
-    }
-  }, [recording])
 
   function scrollToBottom() {
     atBottom.current = true
@@ -1353,21 +940,23 @@ export default function Chat({ session, profile, darkMode, onNavigate }) {
     }
   }
 
-  async function handleSend() {
-    if (sending || !roomKey || !online || (!newText.trim() && !photoFile)) return
-    if (editingId && photoFile) return setSendError('Во время правки можно изменить только текст. Уберите вложение или отмените правку.')
+  async function send(media = attachment, text = newText.trim()) {
+    if (sending || (!text && !media)) return
+    if (media) setAttachment(media)
+    if (!roomKey || !navigator.onLine || !online) return setSendError('Нет связи. Проверьте подключение и повторите отправку.')
     clearTimeout(typingTimer.current)
     sendTyping(false)
     setSending(true)
     setSendError('')
     try {
-      await saveMessage({ text: newText.trim(), file: photoFile, edit: editingId,
-        extra: replyTo ? { reply_to_id: replyTo.id } : {} })
+      await saveMessage({ text, edit:editingId, ...attachmentFields(media,replyTo?.id) })
       setReplyTo(null)
       setEditingId(null)
       setNewText(editingId ? beforeEdit.current : '')
       beforeEdit.current = ''
-      cancelPhoto()
+      setAttachment(null)
+      setEmojiOpen(false)
+      setAttachments(false)
     } catch {
       setSendError(editingId ? 'Правка не сохранена. Попробуйте ещё раз.' : 'Отправка не подтверждена. Проверьте чат и повторите.')
     } finally { setSending(false) }
@@ -1381,221 +970,84 @@ export default function Chat({ session, profile, darkMode, onNavigate }) {
   }
 
   function handleKeyDown(e) {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229 &&
+        (!matchMedia('(pointer:coarse)').matches || e.ctrlKey || e.metaKey)) {
       e.preventDefault()
-      handleSend()
+      send()
     }
     if (e.key === 'Escape') {
       if (editingId) return cancelEdit()
       setReplyTo(null)
       setAttachments(false)
+      setEmojiOpen(false)
     }
   }
 
-  async function onPhotoChange(e) {
-    const file = e.target.files?.[0]
-    if (!file) return
-    e.target.value = ''
+  async function attach(file) {
+    if (!file || sending || recording || editingId) return
+    setSendError('')
+    if (file.size > 48 * 1024 * 1024) return setSendError('Максимальный размер файла — 48 МБ.')
+    if (file.type.startsWith('video/')) return setAttachment({ file,kind:'video' })
+    if (!file.type.startsWith('image/')) return setSendError('Выберите фото или видео.')
     setSending(true)
     try {
       const compressed = await compressImage(file)
       if (!compressed) throw new Error()
-      setPhotoFile(new File([compressed], file.name, { type: 'image/jpeg' }))
-      setPhotoPreview(URL.createObjectURL(compressed))
+      setAttachment({ file:compressed, kind:'photo' })
     } catch { setSendError('Не удалось открыть фото. Выберите другое изображение.') }
     finally { setSending(false) }
   }
 
-  useEffect(() => () => { if (photoPreview) URL.revokeObjectURL(photoPreview) }, [photoPreview])
-
-  function cancelPhoto() {
-    setPhotoFile(null)
-    setPhotoPreview(null)
-  }
-
-  async function onVideoFile(e) {
-    const file = e.target.files?.[0]
-    if (!file) return
-    setSending(true)
-    try {
-      await saveMessage({ file, field: 'video_url', extra: { is_video_circle: true } })
-    } catch { setSendError('Не удалось отправить видео. Проверьте соединение и размер файла (до 48 МБ).') }
-    setSending(false)
-    if (videoFileRef.current) videoFileRef.current.value = ''
-  }
+  useEffect(() => {
+    if (!attachment) { setSource(null); return }
+    const url = URL.createObjectURL(attachment.file)
+    setSource({media:attachment,url})
+    return () => URL.revokeObjectURL(url)
+  }, [attachment])
 
   useEffect(() => {
     mounted.current = true
     return () => {
       mounted.current = false
       clearTimeout(typingTimer.current)
-      clearTimeout(videoTimeout.current)
-      clearInterval(recTimer.current)
-      for (const rec of [recorderRef.current, voiceRecRef.current]) {
-        if (!rec) continue
-        rec.onstop = null
-        rec.ondataavailable = null
-        if (rec.state !== 'inactive') rec.stop()
-      }
-      for (const stream of [streamRef.current, voiceStream.current]) {
-        stream?.getTracks().forEach(track => track.stop())
-      }
     }
   }, [])
 
-  function endActivity() {
-    broadcastRef.current?.send({ type:'broadcast', event:'recording', payload:{ userId:uid, kind:null } })
+  function addEmoji(emoji) {
+    const input = inputRef.current
+    const start = input.selectionStart, end = input.selectionEnd
+    setNewText(newText.slice(0,start)+emoji+newText.slice(end))
+    requestAnimationFrame(() => input.setSelectionRange(start+emoji.length,start+emoji.length))
   }
 
-  // ── video circle recording ────────────────────────────────────────────────
-  async function startRecord() {
-    if (!roomKey || !online) return setSendError('Для записи дождитесь подключения и обмена ключами.')
-    if (requestingMedia.current || recording || voiceRec) return
-    requestingMedia.current = true
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: 300, height: 300 }, audio: true
-      })
-      if (!mounted.current) return stream.getTracks().forEach(track => track.stop())
-      streamRef.current = stream
-      // srcObject присваивается в useEffect после setRecording(true)
-      const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-        ? 'video/webm;codecs=vp9' : MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4' : 'video/webm'
-      const rec = new MediaRecorder(stream, { mimeType: mime })
-      recorderRef.current = rec
-      chunksRef.current = []
-      rec.ondataavailable = e => { if (e.data.size > 0) chunksRef.current.push(e.data) }
-      rec.onstop = async () => {
-        endActivity()
-        clearTimeout(videoTimeout.current)
-        stream.getTracks().forEach(t => t.stop())
-        if (previewVidRef.current) previewVidRef.current.srcObject = null
-        streamRef.current = null
-        clearInterval(recTimer.current)
-        if (cancelledRef.current) { cancelledRef.current = false; setRecording(false); setRecordSeconds(0); return }
-        const blob = new Blob(chunksRef.current, { type: rec.mimeType || mime })
-        if (blob.size < 1000) { setRecording(false); setRecordSeconds(0); return }
-        const file = blob
-        setSending(true)
-        try {
-          await saveMessage({ file, field: 'video_url', extra: { is_video_circle: true } })
-        } catch { setSendError('Не удалось отправить запись. Проверьте соединение.') }
-        setSending(false)
-        setRecording(false)
-        setRecordSeconds(0)
-      }
-      rec.start()
-      setRecording(true)
-      broadcastRef.current?.send({ type: 'broadcast', event: 'recording', payload: { userId: uid, kind: 'video' } })
-      setRecordSeconds(0)
-      clearInterval(recTimer.current)
-      recTimer.current = setInterval(() => setRecordSeconds(s => s + 1), 1000)
-      videoTimeout.current = setTimeout(() => { if (rec.state === 'recording') rec.stop() }, 60000)
-    } catch {
-      streamRef.current?.getTracks().forEach(track => track.stop())
-      setSendError('Камера недоступна. Проверьте разрешения браузера.')
-    } finally { requestingMedia.current = false }
+  function onMedia(media, immediate) {
+    if (immediate) send(media,'')
+    else setAttachment(media)
   }
 
-  function stopRecord() {
-    if (recorderRef.current?.state === 'recording') recorderRef.current.stop()
-    clearInterval(recTimer.current)
+  function jump(id) {
+    const node = listRef.current?.querySelector('[data-msg-id="'+id+'"]')
+    if (!node) {
+      if (allLoaded) return setSendError('Исходное сообщение недоступно.')
+      setJumpId(id)
+      loadMore()
+      return
+    }
+    atBottom.current = false
+    node.scrollIntoView({block:'center',behavior:'instant'})
+    handleScroll()
+    node.animate([{ backgroundColor:'#ffffff32' },{backgroundColor:'transparent'}],{duration:1500})
   }
 
-  function cancelRecord() {
-    cancelledRef.current = true
-    clearInterval(recTimer.current)
-    if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null }
-    if (previewVidRef.current) previewVidRef.current.srcObject = null
-    chunksRef.current = []
-    if (recorderRef.current?.state === 'recording') recorderRef.current.stop()
-    setRecording(false)
-    setRecordSeconds(0)
-  }
+  useEffect(() => {
+    if (!jumpId || loadingMore) return
+    if (messages.some(m => m.id === jumpId) || allLoaded) {
+      setJumpId(null)
+      jump(jumpId)
+    } else loadMore()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages,jumpId,loadingMore,allLoaded])
 
-  // ── spec-named voice wrappers ──────────────────────────────────────────────
-  async function startVoice() {
-    if (!roomKey || !online) return setSendError('Для записи дождитесь подключения и обмена ключами.')
-    if (requestingMedia.current || recording || voiceRec) return
-    requestingMedia.current = true
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      if (!mounted.current) return stream.getTracks().forEach(track => track.stop())
-      voiceStream.current = stream
-
-      // iOS Safari поддерживает только audio/mp4, Android/Chrome — webm/opus
-      const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : MediaRecorder.isTypeSupported('audio/webm')
-          ? 'audio/webm'
-          : MediaRecorder.isTypeSupported('audio/mp4')
-            ? 'audio/mp4'
-            : ''
-
-      const rec = mime
-        ? new MediaRecorder(stream, { mimeType: mime })
-        : new MediaRecorder(stream)
-
-      voiceRecRef.current = rec
-      voiceChunks.current = []
-      rec.ondataavailable = e => { if (e.data.size > 0) voiceChunks.current.push(e.data) }
-      rec.onstop = async () => {
-        endActivity()
-        clearTimeout(videoTimeout.current)
-        stream.getTracks().forEach(t => t.stop())
-        voiceStream.current = null
-        clearInterval(recTimer.current)
-        const sec = voiceSecRef.current
-        voiceSecRef.current = 0
-        if (voiceCancelledRef.current) {
-          voiceCancelledRef.current = false
-          voiceChunks.current = []
-          setVoiceRec(false); setRecordSeconds(0); return
-        }
-        const mimeType = rec.mimeType || mime || 'audio/webm'
-        const blob = new Blob(voiceChunks.current, { type: mimeType })
-        voiceChunks.current = []
-        if (blob.size < 100) { setVoiceRec(false); setRecordSeconds(0); return }
-        const ext = mimeType.includes('mp4') ? 'mp4' : 'webm'
-        const file = new File([blob], `voice-${Date.now()}.${ext}`, { type: mimeType })
-        setSending(true)
-        try {
-          await saveMessage({ file, field: 'audio_url', extra: { is_voice: true, duration: sec } })
-        } catch { setSendError('Не удалось отправить запись. Проверьте соединение.') }
-        setSending(false)
-        setVoiceRec(false)
-        setRecordSeconds(0)
-      }
-      rec.start(100)
-      broadcastRef.current?.send({ type: 'broadcast', event: 'recording', payload: { userId: uid, kind: 'voice' } })
-      setVoiceRec(true)
-      setRecordSeconds(0)
-      voiceSecRef.current = 0
-      clearInterval(recTimer.current)
-      recTimer.current = setInterval(() => { voiceSecRef.current++; setRecordSeconds(s => s + 1) }, 1000)
-    } catch {
-      voiceStream.current?.getTracks().forEach(track => track.stop())
-      setSendError('Микрофон недоступен. Проверьте разрешения браузера.')
-    } finally { requestingMedia.current = false }
-  }
-
-  function stopVoice() {
-    clearInterval(recTimer.current)
-    const rec = voiceRecRef.current
-    if (!rec) return
-    try {
-      if (rec.state === 'recording') rec.requestData()
-      if (rec.state !== 'inactive') rec.stop()
-    } catch (e) { console.error('stopVoice error:', e) }
-  }
-
-  function cancelVoice() {
-    voiceCancelledRef.current = true
-    clearInterval(recTimer.current)
-    if (voiceStream.current) { voiceStream.current.getTracks().forEach(t => t.stop()); voiceStream.current = null }
-    if (voiceRecRef.current?.state === 'recording') voiceRecRef.current.stop()
-    else { setVoiceRec(false); setRecordSeconds(0) }
-  }
 
   async function deleteMsg(id) {
     const result = await deleteWithMedia('messages', id, uid, ['photo_url', 'audio_url', 'video_url'])
@@ -1624,24 +1076,24 @@ export default function Chat({ session, profile, darkMode, onNavigate }) {
   function addReact(id, emoji) { if (VALID_REACTIONS.has(emoji)) return changeMessage(id, emoji) }
 
   function onLongPress(msg) {
-    setCtxMenu({ msgId: msg.id, text: msg.text || '', isMe: msg.user_id === uid, isPinned: !!msg.is_pinned })
+    if (!sending && !recording) {
+      inputRef.current?.blur()
+      setCtxMenu(msg.id)
+    }
   }
 
-  function _onDoubleTap(id) {
-    addReact(id, '❤️')
+  function onReply(id) {
+    if (sending || recording || !byId.has(id)) return
+    if (editingId) cancelEdit()
+    setReplyTo(byId.get(id))
+    setAttachments(false)
+    setEmojiOpen(false)
+    inputRef.current?.focus()
   }
 
-  function onReply(msgId) {
-    const msg = messages.find(m => m.id === msgId)
-    if (msg) setReplyTo({ id: msg.id, text: msg.text, user_id: msg.user_id, photo_url: msg.photo_url })
-  }
-
-  function getReplyMessage(replyId) {
-    return messages.find(m => m.id === replyId)
-  }
-
-  function copyText(text) {
-    navigator.clipboard?.writeText(text)
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text) }
+    catch { setSendError('Не удалось скопировать текст. Проверьте доступ к буферу обмена.') }
   }
 
   function sendTyping(isTyping) {
@@ -1660,7 +1112,15 @@ export default function Chat({ session, profile, darkMode, onNavigate }) {
     }, 3000)
   }
 
-  const pinnedMsg = messages.find(m => m.is_pinned)
+  // The composer changes on every keystroke. Keep message props stable and handlers current.
+  const actions = useRef(null)
+  useLayoutEffect(() => { actions.current = {onLongPress,addReact,onReply,jump} })
+  useEffect(() => {
+    if (ctxMenu && !byId.has(ctxMenu)) setCtxMenu(null)
+    if (replyTo && !byId.has(replyTo.id)) setReplyTo(null)
+  }, [byId,ctxMenu,replyTo])
+
+  const pinnedMsg = messages.findLast(m => m.is_pinned)
   const partnerName = partner?.name || (pid ? 'Партнёр' : 'Партнёр не подключён')
   const partnerAvatar = partner?.avatar_url
 
@@ -1675,7 +1135,8 @@ export default function Chat({ session, profile, darkMode, onNavigate }) {
   return (
     <div className="chat-room">
       <div className="chat-head">
-        <Avatar url={partnerAvatar} size={44} />
+        <button className="chat-back" aria-label="Назад" onClick={onBack}><ChevronLeft size={28}/></button>
+        <Avatar url={partnerAvatar} size={40} />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="chat-name">
             <strong>{partnerName}</strong>
@@ -1688,32 +1149,21 @@ export default function Chat({ session, profile, darkMode, onNavigate }) {
               : fmtLastSeen(partnerLastSeen)}
           </div>
         </div>
-        <button aria-label="Поиск и избранное" onClick={() => setShowSearch(true)}><Search size={20}/></button>
+        <button disabled={recording} aria-label="Поиск и избранное" onClick={() => setShowSearch('Все')}><Search size={20}/></button>
       </div>
 
-      {pinnedMsg && (
-        <div style={{
-          flexShrink: 0, background: dark ? 'rgba(194,197,208,0.1)' : 'rgba(194,197,208,0.05)',
-          borderBottom: `0.5px solid rgba(194,197,208,0.12)`, padding: '8px 16px',
-          display: 'flex', alignItems: 'center', gap: 10
-        }}>
-          <div style={{ width: 3, height: 36, background: ROSE, borderRadius: 3, flexShrink: 0 }} />
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 11, color: ROSE, fontWeight: 600, marginBottom: 2, display: 'flex', alignItems: 'center', gap: 4 }}>
-              <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke={ROSE} strokeWidth="2">
-                <path d="M12 17v5 M5 17h14v-1.76a2 2 0 00-1.11-1.79l-1.78-.9A2 2 0 0115 10.76V6h1a2 2 0 000-4H8a2 2 0 000 4h1v4.76a2 2 0 01-1.11 1.79l-1.78.9A2 2 0 005 15.24V17z"/>
-              </svg>
-              Закреплено
-            </div>
-            <div style={{ fontSize: 13, color: INK, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {pinnedMsg.text || 'Фото'}
-            </div>
-          </div>
-          <button onClick={() => pinMsg(pinnedMsg.id)} style={{ background: 'none', border: 'none', fontSize: 16, cursor: 'pointer' }}>✕</button>
-        </div>
-      )}
+      {pinnedMsg && <div className="compose-context pinned">
+        <Pin size={18}/>
+        <button className="quote" onClick={() => jump(pinnedMsg.id)}>
+          <b>Закреплённое сообщение</b><span>{describeMessage(pinnedMsg)}</span>
+        </button>
+        <button disabled={recording} aria-label="Все закреплённые" onClick={() => setShowSearch('Закреплённые')}><List size={21}/></button>
+      </div>}
 
-      <div className="chat-thread" ref={listRef} onScroll={handleScroll} onClick={() => setAttachments(false)}>
+      <div className="chat-thread" ref={listRef} onScroll={handleScroll}
+        onPlayCapture={e => listRef.current?.querySelectorAll('audio,video').forEach(el => {if (el !== e.target) el.pause()})}
+        onClick={() => {setAttachments(false); setEmojiOpen(false)}}>
+        <div className="chat-history">
         {messages.length > 0 && !allLoaded && <button className="chat-older" onClick={loadMore} disabled={loadingMore}>
           {loadingMore ? 'Загрузка…' : 'Показать предыдущие'}
         </button>}
@@ -1723,96 +1173,33 @@ export default function Chat({ session, profile, darkMode, onNavigate }) {
             <h2>Начните диалог</h2>
             <p>Здесь появятся ваши сообщения.</p>
           </div>
-        ) : messages.map((msg, i) => {
-          const prevMsg = messages[i - 1]
-          const nextMsg = messages[i + 1]
-          const isMine = msg.user_id === uid
-          const showDate = i === 0 || diffDate(prevMsg?.created_at, msg.created_at)
-          const isFirst = isFirstInGroup(msg, prevMsg)
-          const isLast = isLastInGroup(msg, nextMsg)
-          const showAv = needAvatar(msg, nextMsg, uid)
-          const _replyMsg = msg.reply_to_id ? getReplyMessage(msg.reply_to_id) : null
-
-          return (
-            <div key={msg.id} data-msg-id={msg.id}>
-              {showDate && (
-                <div style={{ textAlign: 'center', margin: '12px 0 8px' }}>
-                  <span className="chat-day">
-                    {fmtDateSep(msg.created_at)}
-                  </span>
-                </div>
-              )}
-              <div style={{ display: 'flex', justifyContent: isMine ? 'flex-end' : 'flex-start', marginBottom: 2 }}>
-                {!isMine && showAv && (
-                  <div style={{ marginRight: 8, marginTop: 4 }}>
-                    <Avatar url={partnerAvatar} size={32} />
-                  </div>
-                )}
-                {!isMine && !showAv && <div style={{ width: 40 }} />}
-                <Message
-                  roomKeys={roomKeys}
-                  msg={msg}
-                  isMine={isMine}
-                  dark={dark}
-                  uid={uid}
-                  partnerName={partnerName}
-                  partnerAvatar={partnerAvatar}
-                  onLongPress={onLongPress}
-                  onReact={addReact}
-                  onReply={onReply}
-                  onPhotoOpen={url => setLightboxUrl(url)}
-                  isFirst={isFirst}
-                  isLast={isLast}
-                  showAv={showAv}
-                  messages={messages}
-                />
-              </div>
-            </div>
-          )
-        })}
-
+        ) : messages.map((msg, i) => <div key={msg.id} data-msg-id={msg.id}>
+          {(!i || diffDate(messages[i-1].created_at,msg.created_at)) && <div className="chat-date">
+            <span className="chat-day">{fmtDateSep(msg.created_at)}</span></div>}
+          <Message roomKeys={roomKeys} msg={msg} isMine={msg.user_id === uid} dark={dark} uid={uid}
+            partnerName={partnerName} actions={actions}
+            onPhotoOpen={setLightboxUrl} isFirst={isFirstInGroup(msg,messages[i-1])}
+            isLast={isLastInGroup(msg,messages[i+1])} replyData={byId.get(msg.reply_to_id)}/>
+        </div>)}
+        </div>
       </div>
-
-      {showDown && (
-        <button
-          aria-label="К новым сообщениям" onClick={scrollToBottom}
-          style={{
-            position: 'absolute', bottom: 80, right: 14,
-            width: 38, height: 38, borderRadius: '50%',
-            background: dark ? '#17181b' : '#fff', border: `0.5px solid ${BDR}`,
-            boxShadow: '0 2px 12px rgba(0,0,0,0.15)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            cursor: 'pointer', zIndex: 15
-          }}
-        >
-          {unseen && <span className="chat-new"/>}
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke={ROSE} strokeWidth="2">
-            <polyline points="6 9 12 15 18 9" />
-          </svg>
-        </button>
-      )}
-
+      {showDown && <div className="chat-down"><button aria-label="К новым сообщениям" onClick={scrollToBottom}>
+        {unseen && <span className="chat-new"/>}<ChevronDown/>
+      </button></div>}
       {lightboxUrl && createPortal(<PhotoLightbox url={lightboxUrl} onClose={() => setLightboxUrl(null)} />, document.body)}
-
-      {createPortal(<ContextMenu
-        menu={ctxMenu}
-        favorite={favorites.includes(ctxMenu?.msgId)}
-        onFavorite={toggleFavorite}
-        dark={dark}
+      {ctxMenu && byId.has(ctxMenu) && createPortal(<ContextMenu msg={byId.get(ctxMenu)} uid={uid}
+        favorite={favorites.includes(ctxMenu)} onFavorite={toggleFavorite}
         onClose={() => setCtxMenu(null)}
-        onEdit={(id, text) => { if (!editingId) beforeEdit.current = newText; setEditingId(id); setNewText(text); setReplyTo(null) }}
-        onDelete={deleteMsg}
-        onPin={pinMsg}
-        onCopy={copyText}
-        onReact={addReact}
-        onReply={id => {
-          const m = messages.find(x => x.id === id)
-          if (m) setReplyTo({ id: m.id, text: m.text, user_id: m.user_id, photo_url: m.photo_url })
-          setCtxMenu(null)
+        onEdit={(id, text) => {
+          if (attachment) return setSendError('Сначала отправьте или уберите вложение.')
+          if (!editingId) beforeEdit.current = newText
+          setEditingId(id); setNewText(text); setReplyTo(null); inputRef.current?.focus()
         }}
+        onDelete={deleteMsg} onPin={pinMsg} onCopy={copyText} onReact={addReact} onReply={onReply}
       />, document.body)}
+      {showSearch && <SearchOverlay messages={messages} favorites={favorites} loadMore={loadMore} loadingMore={loadingMore}
+        allLoaded={allLoaded} initial={showSearch} jump={jump} onClose={() => setShowSearch(false)}/>}
 
-      {showSearch && <SearchOverlay messages={messages} favorites={favorites} loadMore={loadMore} loadingMore={loadingMore} allLoaded={allLoaded} dark={dark} onClose={() => setShowSearch(false)} />}
 
       {(!roomKey || !online || loadError || sendError) && <div className="chat-alert" role="status" style={{ textAlign: 'center', fontSize: 12, color: INK, padding: '6px 12px', background: SURF }}>
         {!online ? 'Нет сети · отправка приостановлена' : !pid ? 'Добавьте партнёра в настройках' :
@@ -1821,178 +1208,57 @@ export default function Chat({ session, profile, darkMode, onNavigate }) {
         {loadError && <div>История не загружена. <button onClick={loadMessages}>Повторить</button></div>}
         {sendError && <div role="alert">{sendError} <button aria-label="Закрыть" onClick={() => setSendError('')}>×</button></div>}
       </div>}
-      {replyTo && (
-        <div style={{
-          flexShrink: 0, padding: '6px 14px', background: SURF,
-          borderTop: `0.5px solid ${BDR}`, display: 'flex', alignItems: 'center', gap: 8
-        }}>
-          <div style={{ width: 3, height: 34, background: ROSE, borderRadius: 3, flexShrink: 0 }} />
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 11, color: ROSE, fontWeight: 600 }}>
-              {replyTo.user_id === uid ? 'Вы' : (partner?.name || 'Партнёр')}
-            </div>
-            <div style={{ fontSize: 12, color: MUTED, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {replyTo.photo_url && !replyTo.text ? 'Фото' : (replyTo.text || '')}
-            </div>
-          </div>
-          {replyTo.photo_url && !isPrivate(replyTo.photo_url) && (
-            <img src={replyTo.photo_url} style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }} />
-          )}
-          <button onClick={() => setReplyTo(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: MUTED, fontSize: 20, lineHeight: 1, padding: '2px 6px' }}>×</button>
-        </div>
-      )}
-
-      {editingId && (
-        <div style={{
-          flexShrink: 0, padding: '8px 14px', background: dark ? 'rgba(194,197,208,0.1)' : 'rgba(194,197,208,0.06)',
-          borderTop: `0.5px solid rgba(194,197,208,0.15)`, display: 'flex', alignItems: 'center', gap: 10
-        }}>
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke={ROSE} strokeLinecap="round" strokeLinejoin="round">
-            <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/>
-            <path d="M18.5 2.5a2.1 2.1 0 013 3L12 15l-4 1 1-4z"/>
-          </svg>
-          <span style={{ flex: 1, fontSize: 12, color: ROSE, fontWeight: 500 }}>Редактирование сообщения</span>
-          <button onClick={cancelEdit} style={{ background: 'none', border: 'none', cursor: 'pointer', color: MUTED, fontSize: 18, lineHeight: 1, padding: '2px 6px' }}>×</button>
-        </div>
-      )}
-
-      {photoPreview && (
-        <div style={{
-          flexShrink: 0, padding: '8px 14px', background: SURF,
-          borderTop: `0.5px solid ${BDR}`, display: 'flex', alignItems: 'center', gap: 10
-        }}>
-          <img src={photoPreview} style={{ width: 50, height: 50, objectFit: 'cover', borderRadius: 10 }} />
-          <span style={{ flex: 1, fontSize: 13, color: MUTED }}>Фото прикреплено</span>
-          <button onClick={cancelPhoto} style={{ background: 'none', border: 'none', cursor: 'pointer' }}>✕</button>
-        </div>
-      )}
-
-      {recording && (
-        <div style={{
-          flexShrink: 0, background: dark ? '#141518' : '#fff0f3',
-          borderBottom: `0.5px solid rgba(194,197,208,0.15)`,
-          padding: '8px 16px', display: 'flex', alignItems: 'center', gap: 12
-        }}>
-          <div style={{ width: 64, height: 64, borderRadius: '50%', overflow: 'hidden',
-            border: `2px solid ${ROSE}`, flexShrink: 0, background: '#000', position: 'relative' }}>
-            <video ref={previewVidRef} autoPlay playsInline muted
-              style={{ width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' }}/>
-          </div>
-          <div style={{ flex: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-              <div style={{ width: 8, height: 8, borderRadius: '50%', background: ROSE, animation: 'pulse 1s infinite' }}/>
-              <span style={{ fontSize: 13, color: INK, fontFamily: 'monospace' }}>
-                {Math.floor(recordSeconds / 60)}:{String(recordSeconds % 60).padStart(2, '0')}
-              </span>
-            </div>
-            <div style={{ fontSize: 11, color: MUTED }}>Запись кружочка...</div>
-          </div>
-          <button onClick={cancelRecord} style={{ background: 'none', border: 'none', cursor: 'pointer',
-            padding: 8, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke={MUTED} strokeWidth="2">
-              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-            </svg>
-          </button>
-          <button onClick={stopRecord} style={{
-            width: 40, height: 40, borderRadius: '50%', border: 'none', cursor: 'pointer',
-            background: GRAD, display: 'flex', alignItems: 'center', justifyContent: 'center',
-            boxShadow: '0 2px 10px rgba(194,197,208,0.4)'
-          }}>
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="white" strokeWidth="2.5">
-              <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
-            </svg>
-          </button>
-        </div>
-      )}
-
-      {voiceRec && (
-        <div style={{
-          flexShrink: 0, background: dark ? '#141518' : '#fff0f3',
-          borderBottom: `0.5px solid rgba(194,197,208,0.15)`,
-          padding: '10px 16px', display: 'flex', alignItems: 'center', gap: 12
-        }}>
-          <div style={{ width: 36, height: 36, borderRadius: '50%', background: GRAD, flexShrink: 0,
-            display: 'flex', alignItems: 'center', justifyContent: 'center', animation: 'pulse 1.2s infinite' }}>
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="white" strokeWidth="2">
-              <path d="M12 2a3 3 0 00-3 3v7a3 3 0 006 0V5a3 3 0 00-3-3z"/>
-              <path d="M19 10v2a7 7 0 01-14 0v-2M12 19v3"/>
-            </svg>
-          </div>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 13, color: ROSE, fontWeight: 600 }}>Запись голосового...</div>
-            <div style={{ fontSize: 11, color: MUTED, fontFamily: 'monospace' }}>
-              {Math.floor(recordSeconds / 60)}:{String(recordSeconds % 60).padStart(2, '0')}
-            </div>
-          </div>
-          {/* Отмена */}
-          <button onClick={cancelVoice} style={{
-            background: 'none', border: 'none', cursor: 'pointer',
-            padding: 8, display: 'flex', alignItems: 'center', justifyContent: 'center'
-          }}>
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke={MUTED} strokeWidth="2">
-              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-            </svg>
-          </button>
-          {/* Отправить */}
-          <button onClick={stopVoice} style={{
-            width: 40, height: 40, borderRadius: '50%', border: 'none', cursor: 'pointer',
-            background: GRAD, display: 'flex', alignItems: 'center', justifyContent: 'center',
-            boxShadow: '0 2px 10px rgba(194,197,208,0.4)'
-          }}>
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="white" strokeWidth="2.5">
-              <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
-            </svg>
-          </button>
-        </div>
-      )}
-
-      {attachments && !editingId && <div className="chat-attachments">
-        <button onClick={() => {setAttachments(false); photoRef.current.click()}}><PhotoIcon size={20}/>Фото</button>
-        <button onClick={() => {setAttachments(false); videoFileRef.current.click()}}><Film size={20}/>Видео</button>
-        <button onClick={() => {setAttachments(false); startRecord()}}><Video size={20}/>Кружок</button>
+      {jumpId && <button className="chat-older" onClick={() => setJumpId(null)}>Ищем сообщение · Отмена</button>}
+      {(replyTo || editingId) && <div className="compose-context">
+        {editingId ? <Pencil size={20}/> : <Reply size={22}/>}
+        <button className="quote" onClick={() => jump(editingId || replyTo.id)}>
+          <b>{editingId ? 'Редактирование' : replyTo.user_id === uid ? 'Вы' : partnerName}</b>
+          <span>{describeMessage(byId.get(editingId || replyTo.id))}</span>
+        </button>
+        <button aria-label="Отменить" disabled={sending || recording} onClick={() => editingId ? cancelEdit() : setReplyTo(null)}><X size={20}/></button>
       </div>}
-      <input ref={photoRef} type="file" accept="image/*" onChange={onPhotoChange} hidden />
-      <input ref={videoFileRef} type="file" accept="video/*" onChange={onVideoFile} hidden />
-      {!recording && !voiceRec && <div className="chat-compose">
+      {attachment && <div className="chat-preview">
+        {attachment.kind === 'photo' ? <img src={preview || undefined} alt="Предпросмотр фото"/>
+          : attachment.kind === 'voice' ? <audio controls src={preview || undefined}/>
+          : <video controls playsInline className={attachment.kind} src={preview || undefined}/>}
+        <button aria-label="Убрать вложение" disabled={sending} onClick={() => setAttachment(null)}><X size={19}/></button>
+      </div>}
+      {attachments && <div className="chat-attachments">
+        <button onClick={() => {setAttachments(false); photoRef.current.click()}}><PhotoIcon size={22}/>Фото</button>
+        <button onClick={() => {setAttachments(false); videoFileRef.current.click()}}><Film size={22}/>Видео</button>
+        <button onClick={() => {setAttachments(false); cameraRef.current.click()}}><Camera size={22}/>Камера</button>
+      </div>}
+      {[photoRef,videoFileRef,cameraRef].map((ref,i) => <input key={i} ref={ref} type="file" accept={i === 1 ? 'video/*' : 'image/*'}
+        capture={i === 2 ? 'environment' : undefined} onChange={e => { attach(e.target.files?.[0]); e.target.value = '' }} hidden/>)}
+      <div className={'chat-compose'+(recording ? ' recording' : '')}>
         {!editingId && <button aria-label="Вложения" aria-expanded={attachments}
-          disabled={!roomKey || sending || !online} onClick={() => setAttachments(value => !value)}>
-          {attachments ? <X size={21}/> : <Plus size={23}/>}
+          disabled={!roomKey || sending || recording || !online} onClick={() => {setEmojiOpen(false); setAttachments(value => !value)}}>
+          {attachments ? <X size={22}/> : <Paperclip size={24}/>}
         </button>}
-        <textarea ref={inputRef} readOnly={sending} value={newText} rows={1}
-          onFocus={() => setAttachments(false)} onChange={handleTextChange} onKeyDown={handleKeyDown}
-          aria-label="Сообщение" placeholder={replyTo ? 'Напишите ответ…' : 'Сообщение…'}/>
-        {newText.trim() || photoFile || editingId ? (
-          <button onMouseDown={e => e.preventDefault()} onClick={handleSend} aria-label="Отправить"
-            disabled={sending || !roomKey || !online || (!newText.trim() && !photoFile)} className="chat-send">
-            {sending ? '…' : <ArrowUp size={23} strokeWidth={2.5}/>}
+        <div className="chat-entry">
+          <textarea ref={inputRef} readOnly={sending || recording} value={newText} rows={1}
+            onFocus={() => {setAttachments(false);setEmojiOpen(false)}} onChange={handleTextChange} onKeyDown={handleKeyDown}
+            onPaste={e => {
+              const file = e.clipboardData.files[0]
+              if (file && !editingId) { e.preventDefault(); attach(file) }
+            }}
+            aria-label="Сообщение" placeholder={attachment ? 'Подпись' : replyTo ? 'Ответ' : 'Сообщение'}/>
+          <button aria-label="Эмодзи" disabled={sending || recording} aria-expanded={emojiOpen}
+            onClick={() => {setAttachments(false);setEmojiOpen(v => !v)}}>
+            {emojiOpen ? <X size={21}/> : <Smile size={23}/>}
           </button>
-        ) : (
-          <button onClick={startVoice} aria-label="Записать голосовое" className="chat-send"
-            disabled={sending || !roomKey || !online}><Mic size={21}/></button>
-        )}
-      </div>}
-
-      <style>{`
-        @keyframes msgIn {
-          from { opacity: 0; transform: translateY(6px) scale(0.97); }
-          to   { opacity: 1; transform: translateY(0)  scale(1); }
-        }
-        @keyframes ctxIn {
-          from { transform: translate(-50%, -50%) scale(0.88); opacity: 0; }
-          to   { transform: translate(-50%, -50%) scale(1);    opacity: 1; }
-        }
-        @keyframes pulse {
-          0%, 100% { opacity: 1; transform: scale(1); }
-          50% { opacity: 0.5; transform: scale(1.1); }
-        }
-        @keyframes glow {
-          0%, 100% { box-shadow: 0 0 0 0 rgba(194,197,208,0.4); }
-          50% { box-shadow: 0 0 0 8px rgba(194,197,208,0); }
-        }
-        @keyframes heartbeat {
-          0%,100%{transform:scale(1)} 15%{transform:scale(1.3)} 30%{transform:scale(1.05)} 45%{transform:scale(1.2)}
-        }
-      `}</style>
+        </div>
+        {newText.trim() || attachment || editingId ? (
+          <button onMouseDown={e => e.preventDefault()} onClick={() => send()} aria-label={editingId ? 'Сохранить изменения' : 'Отправить'}
+            disabled={sending || !roomKey || !online || (!newText.trim() && !attachment)} className="chat-send">
+            {sending ? '…' : editingId ? <Check size={23}/> : <Send size={21}/>}
+          </button>
+        ) : <ChatRecorder disabled={sending || !roomKey || !online} onError={setSendError} onMedia={onMedia}
+          onBusy={v => {setRecording(v); setAttachments(false); setEmojiOpen(false); if (v) inputRef.current?.blur()}}
+          onActivity={kind => broadcastRef.current?.send({type:'broadcast',event:'recording',payload:{userId:uid,kind}})}/>}
+      </div>
+      {emojiOpen && <div className="chat-emojis">{['❤️','🥰','😘','😍','😂','🔥','👍','🤍','🫶','🥺','😭','😅','🙈','🤗','😏','😁','😇','😎','😴','🌙','🌹','☕','🎉','💋'].map(x =>
+        <button key={x} disabled={sending} onClick={() => addEmoji(x)}>{x}</button>)}</div>}
     </div>
   )
 }

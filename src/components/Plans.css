@@ -1,53 +1,36 @@
-.pair-plans {
-  --paper:#fff; --edge:#70243a18; --ink:#351527; --muted:#825e69; --accent:#ae284d; --tint:#fae3ea;
-  padding:calc(22px + var(--safe-top)) 16px calc(120px + var(--safe-bottom,0px));
-  min-height:100%; color:var(--ink); background:linear-gradient(#ffebee, #fff8f6 380px);
-}
-.pair-plans.night {
-  --paper:#311923; --edge:#ffc7d41c; --ink:#ffeff1; --muted:#d5abb6; --accent:#ff9faf; --tint:#552335;
-  background:linear-gradient(#351322,#190c13 380px);
-}
-.pair-plans :is(header,button,article,small,.plan-tabs,.plan-options) { display:flex; align-items:center; gap:7px }
-.pair-plans header { justify-content:space-between; margin-bottom:18px }
-.pair-plans :is(h1,h2,.plan-jar strong,.date-choice) { font:600 25px/1.1 'Cormorant Garamond',Georgia,serif; letter-spacing:-.4px }
-.pair-plans h1 { font-size:clamp(25px,7.8vw,34px) }
-.pair-plans button { justify-content:center; cursor:pointer; font-size:14px; font-weight:600; color:var(--muted); background:none; border:none; min-height:42px; min-width:40px; border-radius:24px }
-.pair-plans button:disabled { opacity:.55; cursor:default }
-.pair-plans .plan-primary { padding:0 15px; color:white; background:linear-gradient(120deg,#c4375a,#a71f41); box-shadow:0 5px 16px #ab305226 }
-.pair-plans .plan-jar { width:100%; color:#fff; padding:4px 12px 4px 0; border-radius:22px; background:radial-gradient(ellipse at 2% 110%,#da5a6e,transparent 58%),radial-gradient(circle at 100% -30%,#bb5064,transparent 36%),linear-gradient(120deg,#ac2548,#651634); box-shadow:0 9px 22px #59112d1a; text-align:left }
-.plan-jar span,.plan-row>div { flex:1; min-width:0 }
-.pair-plans .plan-jar strong { font-size:clamp(20px,6.1vw,26px) }
-.pair-plans small { color:var(--muted); font-size:12px; font-weight:500; margin-top:6px; gap:5px }
-.plan-jar small { color:#ffe1dc }
-.plan-tabs { margin:20px 0 12px; border-bottom:1px solid var(--edge) }
-.plan-tabs button { flex:1; border-radius:0; border-bottom:2px solid transparent; font-size:15px }
-.plan-tabs button[aria-pressed=true] { border-color:var(--accent); color:var(--accent) }
-.plan-tabs b { font-size:12px; background:var(--tint); padding:3px 7px; border-radius:14px }
-.pair-plans .plan-options { gap:5px; flex-wrap:wrap; margin-bottom:16px }
-.plan-options button { flex:auto; padding:0 7px; font-size:12px; background:var(--paper); min-height:36px; border:1px solid var(--edge) }
-.plan-options button[aria-pressed=true] { background:var(--tint); color:var(--accent); border-color:currentColor }
-.pair-plans .plan-row { padding:15px 6px; margin-bottom:10px; background:var(--paper); border:1px solid var(--edge); border-radius:18px; box-shadow:0 4px 14px #4c0b2406 }
+.pair-plans { padding:0 var(--gutter) 32px }
+.pair-plans :is(button,small,article,.plan-tabs,.plan-options,.plan-sheet header) { display:flex; align-items:center; gap:7px }
+.pair-plans button { justify-content:center; min-height:42px; min-width:40px; font-size:14px; font-weight:550; border-radius:14px }
+.pair-plans .plan-primary { background:var(--ink); color:#101113; border-radius:24px; min-height:44px }
+.plan-progress { padding:20px; border:1px solid var(--border); background:linear-gradient(125deg,#282a30,#18191e); font-size:15px; font-weight:500; border-radius:18px; margin-bottom:18px }
+.plan-progress progress { display:block; appearance:none; width:100%; height:5px; background:#43454b; accent-color:var(--ink); border:0; border-radius:4px; overflow:hidden; margin-top:15px }
+.plan-progress progress::-webkit-progress-bar { background:#43454b }
+.plan-progress progress::-webkit-progress-value { background:var(--ink); border-radius:4px }
+.plan-tabs { padding:4px; background:var(--surface); border-radius:16px }
+.plan-tabs button { flex:1; color:var(--muted) }
+.plan-tabs button[aria-pressed=true] { background:#35363a; color:var(--ink); border-radius:12px }
+.plan-tabs b { font-size:12px; font-weight:500; opacity:.8 }
+.pair-plans .plan-options { margin:16px 0; gap:6px; flex-wrap:wrap }
+.plan-options button { flex:auto; padding:0 7px; color:#b9bac1; font-weight:450; font-size:12px; border-radius:20px; border:1px solid #303136; min-height:37px }
+.plan-options button[aria-pressed=true] { background:#e2e3e7; color:#09090b; border-color:transparent }
+.pair-plans .plan-row { padding:15px 7px; margin-bottom:9px; background:var(--surface); border:1px solid var(--border); border-radius:18px }
+.plan-row>div { flex:1; min-width:0 }
+.plan-row small { margin-top:6px; font-size:12px }
+.plan-row small,.plan-row button,.pair-plans p { color:var(--muted) }
 .plan-title,.plan-sheet { overflow-wrap:anywhere; line-height:1.4; font-weight:500 }
-.plan-check span { display:grid; place-items:center; width:24px; height:24px; border-radius:50%; border:1.5px solid var(--muted) }
-.plan-check[aria-checked=true] span { background:#b43053; color:white; border:none }
-.plan-row small svg,.plan-empty svg,.plan-empty button { color:var(--accent) }
-.plan-empty { text-align:center; padding:34px 16px }
-.plan-empty h2 { margin-top:12px }
+.plan-check span { display:grid; place-items:center; width:23px; height:23px; border-radius:50%; border:1.5px solid var(--muted) }
+.plan-check[aria-checked=true] span { background:var(--ink); color:#121213; border:none }
+.plan-empty { text-align:center; padding:52px 16px }
+.plan-empty h2 { margin-top:18px; font-size:20px; letter-spacing:-.03em }
 .plan-empty button,.plan-sheet button { margin:auto }
-.pair-plans p { color:var(--muted); line-height:1.5; margin:12px 0; font-size:14px }
-.pair-plans [role=alert] { color:var(--accent) }
-.plan-sheet { position:fixed; inset:auto 0 0; margin:0 auto; border:0; width:min(100%,480px); max-width:none; border-radius:26px 26px 0 0; background:var(--paper); color:var(--ink); max-height:90dvh; overscroll-behavior:contain }
-.plan-sheet::backdrop { background:#1f091991; backdrop-filter:blur(4px) }
-.plan-sheet>div { padding:16px 18px calc(22px + env(safe-area-inset-bottom)) }
-.plan-sheet header button { margin:0 }
-.plan-sheet textarea.form-input { resize:vertical; display:block; font-size:16px; border-radius:16px; width:100%; border:1px solid var(--edge); background:var(--tint); color:var(--ink); padding:14px; margin-bottom:16px }
-.plan-sheet textarea::placeholder { color:var(--muted) }
-.plan-sheet .plan-primary { width:100%; min-height:48px; margin:10px auto }
-.plan-sheet .date-choice { text-align:center; padding:24px 12px; background:var(--tint); border-radius:18px; margin-bottom:20px }
-@media(max-width:365px) { .pair-plans { padding-inline:10px } .plan-jar svg:first-child { width:68px } .pair-plans .plan-primary { padding-inline:10px } }
-
-.plan-progress { display:flex; align-items:center; gap:14px; color:var(--muted); font-size:12px; margin:18px 4px 0 }
-.plan-progress progress { appearance:none; flex:1; min-width:0; height:5px; background:var(--tint); accent-color:var(--accent); border:0; border-radius:4px; overflow:hidden }
-.plan-progress progress::-webkit-progress-bar { background:var(--tint) }
-.plan-progress progress::-webkit-progress-value { background:var(--accent); border-radius:4px }
-.plan-progress + .plan-tabs { margin-top:5px }
+.pair-plans p { margin:12px 0; font-size:14px }
+.pair-plans [role=alert] { color:#ffbcb9 }
+.plan-sheet { position:fixed; inset:auto 0 0; margin:0 auto; border:1px solid var(--border); width:min(100%,520px); max-width:none; border-radius:24px 24px 0 0; background:var(--surface); color:var(--ink); max-height:90dvh; overscroll-behavior:contain }
+.plan-sheet::backdrop { background:#0009; backdrop-filter:blur(7px) }
+.plan-sheet>div { padding:16px 18px calc(22px + var(--safe-bottom)) }
+.plan-sheet header { margin-bottom:15px; justify-content:space-between }
+.plan-sheet header button { margin:0; background:var(--surface-2) }
+.plan-sheet textarea { resize:vertical }
+.plan-sheet .plan-primary { border-radius:14px; width:100%; min-height:48px; margin:10px auto }
+@media(max-width:375px) { .plan-options button { font-size:11px; padding:0 5px } .pair-plans .plan-options { gap:4px } }
+@media(min-width:650px) { .plan-sheet { inset:0; margin:auto; border-radius:24px } }

@@ -1,0 +1,31 @@
+.settings-wrap { padding:0 var(--gutter) 32px }
+.settings-header,.settings-row { display:flex; align-items:center; gap:12px }
+.settings-header { gap:22px; margin:4px 0 26px }
+.settings-avatar-wrap { position:relative }
+.settings-avatar { width:82px; height:82px; display:grid; place-items:center; background:var(--surface-2); border-radius:50% }
+.settings-avatar-btn { width:33px; height:33px; background:#393a3f; display:grid; place-items:center; border-radius:50%; position:absolute; bottom:-3px; right:-4px; border:3px solid var(--bg) }
+.profile-name { display:grid; justify-items:start; gap:5px; min-width:0 }
+.profile-name strong { font-size:22px; letter-spacing:-.03em; overflow-wrap:anywhere; max-width:100% }
+.profile-name button { color:var(--muted); font-size:14px; padding:6px 0 }
+.settings-section { border:1px solid var(--border); background:var(--surface); padding:15px 16px 6px; border-radius:18px; margin:12px 0 }
+.settings-section-title { color:var(--muted); font-size:13px; font-weight:550; margin-bottom:5px }
+.settings-row { padding:13px 0; min-height:54px }
+.settings-row+.settings-row { border-top:1px solid var(--border) }
+.settings-row-label { flex:1; font-size:14px }
+.settings-row-icon { display:flex; color:#d5d6da }
+.settings-row-icon svg { width:19px; height:19px }
+.settings-input { flex:1; text-align:right; color:#ededf1; font-size:16px; border:none; background:none; padding:4px 0; width:45% }
+.settings-input[type=date] { flex:0 1 144px; min-height:34px }
+.settings-toggle { width:49px; height:29px; padding:3px; border-radius:20px; background:#e3e3e7 }
+.settings-toggle-thumb { width:23px; height:23px; border-radius:50%; background:#151516; transform:translateX(20px); transition:transform .18s }
+.settings-toggle.off { background:#45464c }
+.settings-toggle.off .settings-toggle-thumb { background:white; transform:none }
+.settings-save-btn { margin-bottom:8px }
+.settings-logout-btn,.settings-delete-btn { display:block; min-height:48px; border-radius:15px; background:var(--surface); width:100%; margin-top:14px }
+.settings-danger { padding:20px 4px; color:var(--muted); font-size:13px; text-align:center }
+.settings-danger summary { cursor:pointer; padding:6px }
+.settings-delete-btn { color:#ffadae; margin-bottom:10px }
+.backup-section { padding-block:14px }
+.backup-section summary { font-size:15px; color:var(--ink); margin:0 }
+.backup-section input,.backup-section button { padding:12px; border-radius:12px; background:var(--surface-2); border:1px solid var(--border); font-size:16px }
+@media(max-width:365px) { .settings-row {gap:6px} .settings-input[type=date] { flex-basis:133px } .settings-section {padding-inline:12px} }

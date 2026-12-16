@@ -88,7 +88,7 @@ function getContainer() {
 function showToast(message, type = 'info') {
   const container = getContainer()
   const el = document.createElement('div')
-  const BG = { success: '#22c55e', error: '#ef4444', info: '#C8334A' }
+  const BG = { success: '#34373e', error: '#732f36', info: '#35363c' }
   Object.assign(el.style, {
     background: BG[type] ?? BG.info,
     color: 'white',

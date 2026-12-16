@@ -515,6 +515,7 @@ export default function Chat({ question, session, profile, darkMode, onNavigate,
   const [attachment,setAttachment] = useState(null)
   const [source,setSource] = useState(null)
   const preview = source?.media === attachment ? source?.url : undefined
+  const [videoMode,setVideoMode] = useState(false)
   const [recording,setRecording] = useState(false)
   const [emojiOpen,setEmojiOpen] = useState(false)
   const [jumpId,setJumpId] = useState(null)
@@ -1294,7 +1295,7 @@ export default function Chat({ question, session, profile, darkMode, onNavigate,
             disabled={sending || !roomKey || !online || (!newText.trim() && !attachment)} className="chat-send">
             {sending ? '…' : editingId ? <Check size={23}/> : <Send size={21}/>}
           </button>
-        ) : <ChatRecorder recordApi={recordApi} disabled={sending || !roomKey || !online} onError={setSendError} onMedia={onMedia}
+        ) : <ChatRecorder video={videoMode} setVideo={setVideoMode} recordApi={recordApi} disabled={sending || !roomKey || !online} onError={setSendError} onMedia={onMedia}
           onBusy={v => {setRecording(v); setAttachments(false); setEmojiOpen(false); if (v) inputRef.current?.blur()}}
           onActivity={kind => broadcastRef.current?.send({type:'broadcast',event:'recording',payload:{userId:uid,kind}})}/>}
       </div>

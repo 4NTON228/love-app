@@ -13,7 +13,12 @@
   -webkit-font-smoothing:antialiased; -webkit-text-size-adjust:100%;
 }
 * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent }
-body,#root { height:100dvh; overflow:hidden }
+body { height:100vh; height:100dvh; overflow:hidden }
+#root { height:100%; overflow:hidden }
+/* Installed iOS apps can report a shortened dynamic viewport on launch. */
+@media (display-mode:standalone), (display-mode:fullscreen) {
+  body { height:100vh }
+}
 button,input,textarea,select { font:inherit; color:inherit; min-width:0; accent-color:#e0e1e6 }
 button { border:0; background:none; cursor:pointer; touch-action:manipulation; transition:background-color .15s,opacity .15s }
 button:active { opacity:.72 }

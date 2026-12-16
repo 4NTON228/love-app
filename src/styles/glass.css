@@ -10,7 +10,7 @@
     radial-gradient(ellipse 60% 30% at 76% 105%,#33384482,transparent 88%),#0a0b0f;
   --blur:blur(24px) saturate(145%);
 }
-body { background:#08090d }
+html,body { background:#0a0b0f }
 .app.dark,.auth-bg,.intro { background:var(--mist) }
 .app .dock,.app .agenda,.app .cal-card,.app .plan-progress,.app .plan-tabs,.app .plan-row,
 .app .settings-section,.app .story-card,.auth-tabs,.auth-btn-google,.app .chat-attachments,
@@ -67,16 +67,11 @@ body { background:#08090d }
 .app .chat-attachments { padding-inline:10px; gap:5px }
 .app .chat-attachments button { font-size:12px }
 @media(max-width:839px) {
-  .app.dark { --bar:calc(86px + var(--safe-bottom)) }
-  .app.dark .dock { position:absolute; z-index:40; bottom:calc(9px + var(--safe-bottom)); inset-inline:10px;
-    margin:auto; max-width:540px; padding:5px; border-radius:32px; background:linear-gradient(158deg,#ffffff19,#ffffff02 48%,#ffffff0a),#14161dc9;
+  .app.dark .dock { flex-shrink:0; width:min(calc(100% - 20px),540px);
+    margin:0 auto max(6px,var(--safe-bottom)); padding:5px; border-radius:32px; background:linear-gradient(158deg,#ffffff19,#ffffff02 48%,#ffffff0a),#14161dc9;
     box-shadow:inset 0 1px 0 #ffffff45,inset 1px 0 0 #ffffff12,inset -1px -1px 0 #ffffff0b,0 10px 24px #0006 }
   .app .dock button { border-radius:27px; height:54px; gap:3px }
-  .app .app-content { scroll-padding-bottom:var(--bar) }
-  .app .tab-anim>:is(.overview,.album,.cal-wrap,.pair-plans,.settings-wrap) { padding-bottom:var(--bar) }
-  .app .app-content:has(.chat-room):not(:has(.chat-head)) { padding-bottom:var(--bar) }
-  .app .settings-wrap { padding-bottom:var(--bar) }
-  .app .app-content:has(.chat-head) { scroll-padding-bottom:0 }
+  .app .tab-anim>:is(.overview,.album,.cal-wrap,.pair-plans,.settings-wrap) { padding-bottom:12px }
   .app .page-head,.app .home-top { min-height:76px }
 }
 @media(min-width:840px) {

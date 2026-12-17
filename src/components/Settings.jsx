@@ -1,3 +1,4 @@
+import { testCallRoute } from '../lib/callNetwork'
 import { PartnerRow } from './Pair'
 import { useBackLayer } from '../hooks/useBack'
 import { exportBackup, restoreBackup, forgetIdentity, generateIdentityKeys, getIdentity, saveIdentityKeys, fingerprint } from '../lib/crypto'
@@ -391,6 +392,8 @@ export default function Settings({ session, profile, onProfileUpdate }) {
 
         <PartnerSection profile={profile} />
 
+        {profile?.partner_id && <CallTest/>}
+
         {/* Notifications */}
         <div className="settings-section">
           <div className="settings-section-title">Уведомления</div>
@@ -493,4 +496,30 @@ function ChatBackup({ uid, pid }) {
       </div>
     </details>
   )
+}
+
+function CallTest() {
+  const [busy,setBusy]=useState(false)
+  const [status,setStatus]=useState('Прозвучит короткий гудок через сервер. Камера и микрофон останутся выключенными.')
+  const probe=useRef()
+  useEffect(()=>()=>probe.current?.abort(),[])
+  async function check() {
+    probe.current?.abort()
+    const next=new AbortController()
+    probe.current=next
+    setBusy(true)
+    setStatus('Ждём гудок с сервера…')
+    const result=await testCallRoute(next.signal)
+    if (!next.signal.aborted) {
+      setStatus(result)
+      setBusy(false)
+    }
+  }
+  return <section className="settings-section">
+    <h3 className="settings-section-title">Звонки</h3>
+    <p role="status" style={{padding:'4px 0 14px',fontSize:14,lineHeight:1.45,color:'var(--muted)'}}>{status}</p>
+    <button className="settings-save-btn" disabled={busy} onClick={check}>
+      {busy?'Проверяем…':'Проверить связь'}
+    </button>
+  </section>
 }

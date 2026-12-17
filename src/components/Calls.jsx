@@ -28,26 +28,49 @@ export function useCalls(uid,pid,key) {
   }
 }
 
-function Feed({stream,local,video}) {
+function Feed({stream,local,audio,onPlayback}) {
   const ref = useRef()
   const [blocked,setBlocked]=useState(false)
   useEffect(()=>{
     const el=ref.current
+    let mounted=true
+    const play=()=>{
+      if (!mounted || document.hidden) return
+      el.play().catch(()=>{
+        if (mounted && el.paused) setBlocked(true)
+      })
+    }
+    const paused=()=>{
+      if (!mounted) return
+      onPlayback?.(null)
+      if (!document.hidden) setBlocked(true)
+    }
     el.srcObject=stream
-    el.play().catch(()=>setBlocked(true))
-    return ()=>{ el.srcObject=null }
-  },[stream])
+    el.addEventListener('pause',paused)
+    document.addEventListener('visibilitychange',play)
+    play()
+    return ()=>{
+      mounted=false
+      document.removeEventListener('visibilitychange',play)
+      el.removeEventListener('pause',paused)
+      el.srcObject=null
+    }
+  },[stream,onPlayback])
+  const playing=()=>{
+    setBlocked(false)
+    onPlayback?.(stream)
+  }
   return <>
-    <video className={local?'self-view':'peer-view'} hidden={!video} ref={ref} muted={local} playsInline autoPlay
-      onPlaying={()=>setBlocked(false)}/>
-    {blocked && <button className="allow-play" onClick={()=>ref.current.play().catch(()=>{})}>
-      <Volume2 size={20}/>{local?'Показать камеру':'Включить звук'}</button>}
+    {audio ? <audio className="peer-audio" ref={ref} autoPlay onPlaying={playing}/> :
+      <video className={local?'self-view':'peer-view'} ref={ref} muted playsInline autoPlay onPlaying={playing}/>}
+    {blocked && <button className={'allow-play '+(audio?'sound':'picture')} onClick={()=>ref.current.play().catch(()=>{})}>
+      {audio?<Volume2 size={20}/>:<Video size={20}/>}{audio?'Включить звук':local?'Показать камеру':'Показать видео'}</button>}
   </>
 }
 
 const states={
   keys:'Ждём ключ чата…',incoming:'Входящий вызов',preparing:'Подготовка…',ringing:'Вызов…',
-  connecting:'Соединяем…',fallback:'Пробуем запасную связь…',reconnecting:'Восстанавливаем связь…',
+  connecting:'Соединяем…',reconnecting:'Восстанавливаем связь…',
 }
 function tone() {
   try {
@@ -72,15 +95,8 @@ function tone() {
 }
 
 export function CallScreen({calls,partner}) {
-  const {phase,video,connected,remote,local,reason,relay,sound}=calls.view
-  const [blocked,setBlocked]=useState(false)
-  useEffect(()=>{
-    if (!relay || !sound) return
-    const update=()=>setBlocked(sound.state!=='running')
-    update()
-    sound.addEventListener('statechange',update)
-    return ()=>sound.removeEventListener('statechange',update)
-  },[relay,sound])
+  const {phase,video,connected,remote,local,reason,audio,route}=calls.view
+  const [playing,setPlaying]=useState(null)
   const incoming=phase==='incoming'
   const [seconds,setSeconds]=useState(0)
   const [mute,setMute]=useState(false)
@@ -98,18 +114,16 @@ export function CallScreen({calls,partner}) {
   },[connected])
   const duration=Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')
   return <section className="call-screen" role="dialog" aria-modal="true" aria-label="Звонок">
-    {relay && video && <img className="peer-view relay-picture" ref={relay.attach} alt=""/>}
-    {blocked && relay && <button className="allow-play" onClick={()=>sound.resume().catch(()=>{})}>
-      <Volume2 size={20}/>Включить звук</button>}
-    {remote && <Feed stream={remote} video={video} local={false}/>}
-    {local && video && !hide && <Feed stream={local} video local/>}
+    {audio && <Feed stream={audio} audio onPlayback={setPlaying}/>}
+    {remote && video && <Feed stream={remote}/>}
+    {local && video && !hide && <Feed stream={local} local/>}
     <header>
       <small>{video?'Видеозвонок':'Аудиозвонок'}</small>
       <h2>{name}</h2>
-      <p role="status">{reason || states[phase] || ('На связи · '+duration)}</p>
-      {relay && phase==='connected' && <small>Запасная связь{video?' · низкое качество':''}</small>}
+      <p role="status">{reason || states[phase] || (playing===audio?'На связи · '+duration:'Ожидаем звук…')}</p>
+      {phase==='connected' && route && <small>{route}</small>}
     </header>
-    {(!video || (!relay && !remote)) && <div className={'caller'+(incoming?' ringing':'')}>
+    {(!video || !remote) && <div className={'caller'+(incoming?' ringing':'')}>
       {partner?.avatar_url ? <img src={partner.avatar_url} alt=""/> : name.slice(0,1)}
     </div>}
     <footer>

@@ -1,4 +1,3 @@
-import { resultOf } from '../lib/pairRows'
 import { usePair, Portrait, HugButton } from './Pair'
 import { useState, useEffect } from 'react'
 import { CalendarDays, ChevronRight, ListChecks, Image, ArrowUpRight, Dices, Shuffle } from 'lucide-react'
@@ -46,42 +45,32 @@ export default function Home({ session, profile, onNavigate }) {
   const uid = session.user.id
   const pid = profile?.partner_id
   const pair = usePair()
-  const { snapshots } = pair
-  const [data, setData] = useState(() => ({
-    event:snapshots.read('upcoming'), plan:snapshots.read('pending'), photos:snapshots.read('strip')
-  }))
+  const [data, setData] = useState(null)
   const [attempt, retry] = useState(0)
   const [today, setToday] = useState(localDay)
   const photos = usePhotos(data?.photos)
   useEffect(() => {
     let current = true
     let generation = 0
-    function load() {
+    async function load() {
       if (document.hidden) return
       const request = ++generation
       const now = localDay()
-      if (now !== today) snapshots.forget('upcoming')
       setToday(now)
       const ids = [uid,pid].filter(Boolean)
-      const accept = (field,value) => {
-        if (current && generation === request && value !== undefined)
-          setData(previous => ({...previous,[field]:value}))
-      }
-      accept('error', false)
-      const failed = () => accept('error',true)
-      // Let the strip request its private URLs while slower plans are still loading.
-      snapshots.load('strip', () => resultOf(
-        supabase.from('moments').select('id,thumb_url,photo_url,title,place,memory_date').in('user_id',ids)
-          .not('photo_url','is',null).order('created_at',{ascending:false}).limit(4)
-      )).then(value => accept('photos',value),failed)
-      snapshots.load('upcoming', async () => (await resultOf(
+      const [event,plan,album] = await Promise.all([
         supabase.from('calendar_events').select('event_date,title').in('user_id',ids)
-          .gte('event_date',now).order('event_date').limit(1)
-      ))?.[0] ?? null).then(value => accept('event',value),failed)
-      snapshots.load('pending', async () => (await resultOf(
+          .gte('event_date',now).order('event_date').limit(1),
         supabase.from('plans').select('title').in('user_id',ids).eq('completed',false)
-          .order('created_at',{ascending:false}).limit(1)
-      ))?.[0] ?? null).then(value => accept('plan',value),failed)
+          .order('created_at',{ascending:false}).limit(1),
+        supabase.from('moments').select('id,thumb_url,photo_url,title,place,memory_date').in('user_id',ids)
+          .not('photo_url','is',null).order('created_at',{ascending:false}).limit(4),
+      ])
+      if (!current || generation !== request) return
+      setData({
+        event:event.data?.[0], plan:plan.data?.[0], photos:album.data || [],
+        error:[event,plan,album].some(r => r?.error),
+      })
     }
     load()
     const midnight = new Date()
@@ -95,7 +84,7 @@ export default function Home({ session, profile, onNavigate }) {
       document.removeEventListener('visibilitychange',load)
       window.removeEventListener('online',load)
     }
-  },[uid,pid,attempt,today,snapshots])
+  },[uid,pid,attempt,today])
 
   const start = pair.start
   const days = daysTogether(start,today)
@@ -130,12 +119,12 @@ export default function Home({ session, profile, onNavigate }) {
       <button onClick={() => onNavigate('calendar',{date:event ? localDay(event.event_date) : null})}>
         <span className="agenda-icon"><CalendarDays size={21}/></span>
         <span><small>{event ? (localDay(event.event_date) === today ? 'Сегодня' : dateText(localDay(event.event_date))) : 'Календарь'}</small>
-          <strong>{event !== undefined ? event?.title || 'Запланировать событие' : 'Загружаем…'}</strong></span>
+          <strong>{data ? event?.title || 'Запланировать событие' : 'Загружаем…'}</strong></span>
         <ChevronRight size={18}/>
       </button>
       <button onClick={() => onNavigate('plans')}>
         <span className="agenda-icon"><ListChecks size={21}/></span>
-        <span><small>Планы</small><strong>{plan !== undefined ? plan?.title || 'Добавить план' : 'Загружаем…'}</strong></span>
+        <span><small>Планы</small><strong>{data ? plan?.title || 'Добавить план' : 'Загружаем…'}</strong></span>
         <ChevronRight size={18}/>
       </button>
     </div>
@@ -144,11 +133,11 @@ export default function Home({ session, profile, onNavigate }) {
       {photos.length ? photos.map(p =>
         <button key={p.id} aria-label={'Открыть фото «' + (p.title || 'Наш момент') + '»'}
           onClick={() => onNavigate('moments',{photoId:p.id})}>
-          {(p.thumb_url || p.photo_url) && <img decoding="async" alt="" src={p.thumb_url || p.photo_url}/>}
+          {(p.thumb_url || p.photo_url) && <img alt="" src={p.thumb_url || p.photo_url}/>}
           <span>{p.place || (p.memory_date && dateText(p.memory_date)) || p.title}</span>
         </button>)
         : <button className="first-photo" onClick={() => onNavigate('moments')}>
-          <Image size={23}/>{data.photos ? 'Добавить первое фото' : 'Загружаем…'}
+          <Image size={23}/>{data ? 'Добавить первое фото' : 'Загружаем…'}
         </button>}
     </div>
   </section>

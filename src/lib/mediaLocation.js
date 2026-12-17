@@ -26,12 +26,3 @@ export function previewUrl(value) {
   return typeof value === 'string' && (/^blob:/.test(value) || /^\/(?!\/)[a-z0-9._/-]+$/i.test(value))
     ? value : null
 }
-
-// A legacy URL is an identifier, never an image src. The corresponding
-// thumbnail goes through the same authenticated signing API as the original.
-export function legacyThumbnail(value, origin) {
-  const file = mediaLocation(value, origin)
-  if (file?.bucket !== 'photos' || file.path.startsWith('small-v1/')) return null
-  const path = file.path.split('/').map(encodeURIComponent).join('/')
-  return new URL(origin).origin + '/storage/v1/object/public/photos/small-v1/' + path + '.jpg'
-}

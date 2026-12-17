@@ -395,8 +395,7 @@ function SearchOverlay({ messages, favorites, onClose, jump, loadMore, loadingMo
 
 export default function Chat({ question, session, profile, darkMode, onNavigate, onBack }) {
   const [messages, setMessages] = useState([])
-  const pair = usePair()
-  const [partner, setPartner] = useState(pair.partner || null)
+  const [partner, setPartner] = useState(null)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [allLoaded, setAllLoaded] = useState(false)
@@ -424,7 +423,7 @@ export default function Chat({ question, session, profile, darkMode, onNavigate,
   const [replyTo, setReplyTo] = useState(null)
   const [ctxMenu, setCtxMenu] = useState(null)
   const [lightboxUrl, setLightboxUrl] = useState(null)
-  const [partnerLastSeen, setPartnerLastSeen] = useState(pair.partner?.last_seen || null)
+  const [partnerLastSeen, setPartnerLastSeen] = useState(null)
 
   const listRef = useRef(null)
   const photoRef = useRef(null)
@@ -434,7 +433,7 @@ export default function Chat({ question, session, profile, darkMode, onNavigate,
   const typingTimer = useRef(null)
 
   // ── E2EE ────────────────────────────────────────────────────────────────────
-  const { roomKey, roomKeys, cryptoError, refreshKeys } = pair.keys
+  const { roomKey, roomKeys, cryptoError, refreshKeys } = usePair().keys
   const [sendError, setSendError] = useState('')
   const [loadError, setLoadError] = useState(false)
   const beforeEdit = useRef('')
@@ -486,7 +485,7 @@ export default function Chat({ question, session, profile, darkMode, onNavigate,
   }, [roomKeys])
   // ─────────────────────────────────────────────────────────────────────────────
 
-  const { openPartner, show:partnerOpen, calls } = pair
+  const { openPartner, show:partnerOpen, calls } = usePair()
   const recorderBusy = calls.recording
   useEffect(() => () => { recorderBusy.current = false }, [recorderBusy])
   const dark = darkMode
@@ -713,11 +712,8 @@ export default function Chat({ question, session, profile, darkMode, onNavigate,
     let disposed = false
     const invalidate = () => { revision.current++ }
     const changes = new Map()
-    // Mobile browsers often emit both focus and visibilitychange on resume.
-    let lastResume = -Infinity
     const reconnect = () => {
-      if (document.hidden || disposed || performance.now() - lastResume < 250) return
-      lastResume = performance.now()
+      if (document.hidden || disposed) return
       loadMessages()
       loadPartner()
       updateLastSeen()

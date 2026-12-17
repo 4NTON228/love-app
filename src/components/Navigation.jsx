@@ -4,7 +4,7 @@ import { sections } from '../lib/sections'
 
 const icons = { home: Home, chat: MessageCircle, moments: Image, calendar: CalendarDays, plans: ListChecks, settings: UserRound }
 
-export default function Navigation({ activeTab, setActiveTab, prepareTab }) {
+export default function Navigation({ activeTab, setActiveTab }) {
   const dock = useRef(null)
   useLayoutEffect(() => {
     const nav = dock.current
@@ -28,7 +28,7 @@ export default function Navigation({ activeTab, setActiveTab, prepareTab }) {
     {Object.entries(sections).map(([id,label]) => {
       const Icon = icons[id]
       const current = activeTab === id
-      return <button key={id} onPointerDown={() => prepareTab(id)} onClick={() => setActiveTab(id)} aria-current={current ? 'page' : undefined}>
+      return <button key={id} onClick={() => setActiveTab(id)} aria-current={current ? 'page' : undefined}>
         <Icon size={22} strokeWidth={current ? 2 : 1.65} aria-hidden="true"/>
         {label}
       </button>

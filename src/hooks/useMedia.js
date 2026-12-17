@@ -1,9 +1,10 @@
 import { useState, useEffect, useMemo } from 'react'
-import { downloadAndDecrypt, isPrivate, signPhotos } from '../lib/mediaUtils'
+import { downloadAndDecrypt, isPrivate, locate, signPhotos } from '../lib/mediaUtils'
+import { previewUrl } from '../lib/mediaLocation'
 
 export function usePhotos(rows) {
   const [signed, setSigned] = useState({})
-  const refs = useMemo(() => [...new Set((rows || []).flatMap(r => [r.photo_url, r.thumb_url]).filter(isPrivate))], [rows])
+  const refs = useMemo(() => [...new Set((rows || []).flatMap(r => [r.photo_url, r.thumb_url]).filter(locate))], [rows])
   useEffect(() => {
     if (!refs.length) return
     let disposed = false
@@ -30,24 +31,31 @@ export function usePhotos(rows) {
     }
   }, [refs])
   return useMemo(() => {
-    const url = ref => isPrivate(ref) ? signed[ref] || null : ref
+    const url = ref => locate(ref) ? signed[ref] || null : previewUrl(ref)
     return (rows || []).map(row => ({ ...row, photo_url: url(row.photo_url), thumb_url: url(row.thumb_url) }))
   }, [rows, signed])
 }
 
+export function useAvatar(value) {
+  const rows = useMemo(() => [{ photo_url:value }], [value])
+  return usePhotos(rows)[0]?.photo_url || null
+}
+
 // Decrypt chat attachments only near the viewport. Keep blob URLs out of the DB.
 export function useChatMedia(msg, keys, element) {
-  const ref = [msg.photo_url, msg.audio_url, msg.video_url].find(isPrivate)
+  const field = ['photo_url','video_url','audio_url'].find(name => msg[name])
+  const ref = field ? msg[field] : null
+  const encrypted = isPrivate(ref)
   const [result, setResult] = useState(null)
   const [retry, setRetry] = useState(0)
   const meta = JSON.stringify(msg.photo_enc_meta)
   useEffect(() => {
-    if (!ref || !keys.length) return
+    if (!locate(ref) || (encrypted && !keys.length)) return
     let gone = false
     let url
     const load = async () => {
       try {
-        url = await downloadAndDecrypt(ref, JSON.parse(meta), keys)
+        url = await downloadAndDecrypt(ref, meta ? JSON.parse(meta) : null, keys)
         if (gone) URL.revokeObjectURL(url)
         else setResult({ ref, url })
       } catch {
@@ -68,12 +76,13 @@ export function useChatMedia(msg, keys, element) {
       observer?.disconnect()
       if (url) URL.revokeObjectURL(url)
     }
-  }, [ref, keys, meta, element, retry])
+  }, [ref, keys, meta, element, retry, encrypted])
   if (!ref) return { message: msg }
+  const clean = { ...msg, photo_url:null, video_url:null, audio_url:null }
+  if (previewUrl(ref)) return { message:{...clean,[field]:ref} }
   if (result?.ref !== ref || !result.url) {
-    return { message: msg, waiting: true, failed: result?.failed || !keys.length,
+    return { message: clean, waiting: true, failed: result?.failed || !locate(ref) || (encrypted && !keys.length),
       retry: () => { setResult(null); setRetry(v => v + 1) } }
   }
-  const field = msg.photo_url === ref ? 'photo_url' : msg.video_url === ref ? 'video_url' : 'audio_url'
-  return { message: { ...msg, [field]: result.url } }
+  return { message: { ...clean, [field]: result.url } }
 }

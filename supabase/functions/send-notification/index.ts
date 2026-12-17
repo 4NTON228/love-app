@@ -1,120 +1,50 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import webpush from 'https://esm.sh/web-push@3.6.7'
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.95.3'
+import { pushToUser } from '../_shared/push.ts'
 
-const corsHeaders = {
+const headers = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Cache-Control': 'private, no-store',
 }
 
-Deno.serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders })
-  }
+const reply = (status: number, data: object) => Response.json(data, { status, headers })
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 
+Deno.serve(async (req: Request) => {
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers })
+  if (req.method !== 'POST') return reply(405, { error: 'Method not allowed' })
+  const jwt = /^Bearer (\S+)$/i.exec(req.headers.get('Authorization') || '')?.[1]
+  if (!jwt) return reply(401, { error: 'Unauthorized' })
   try {
-    const { title, body, recipientId } = await req.json()
-
-    if (!recipientId) {
-      return new Response(JSON.stringify({ error: 'recipientId required' }), {
-        status: 400,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      })
+    const client = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+    const { data, error } = await client.auth.getUser(jwt)
+    const caller = data?.user?.id
+    if (error || !caller) return reply(401, { error: 'Unauthorized' })
+    if (Number(req.headers.get('content-length')) > 8192) return reply(413, { error: 'Too large' })
+    const { recipientId, title, body } = await req.json().catch(() => null) || {}
+    const isCall = title === 'Love App · Звонок'
+    const validBody = isCall ? body?.kind === 'call' && typeof body.id === 'string' &&
+      uuid.test(body.id) && typeof body.video === 'boolean' && Number.isSafeInteger(body.expires) &&
+      body.expires <= Date.now() + 120000 : typeof body === 'string' && body.length <= 512
+    if (typeof recipientId !== 'string' || !uuid.test(recipientId) ||
+        typeof title !== 'string' || !title.trim() || title.length > 128 || !validBody) {
+      return reply(400, { error: 'Invalid notification' })
     }
-
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL')!,
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-    )
-
-    // ── Авторизация: подтверждаем, кто вызывает функцию ──────────────────
-    // Без этой проверки любой мог бы слать push-уведомления любому пользователю.
-    const authHeader = req.headers.get('Authorization') || ''
-    const jwt = authHeader.replace(/^Bearer\s+/i, '')
-    if (!jwt) {
-      return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-        status: 401,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      })
-    }
-
-    const { data: userData, error: authErr } = await supabase.auth.getUser(jwt)
-    const caller = userData?.user
-    if (authErr || !caller) {
-      return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-        status: 401,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      })
-    }
-
-    // Получатель должен быть либо сам отправитель, либо его подтверждённый партнёр.
-    const { data: callerProfile } = await supabase
-      .from('profiles')
-      .select('partner_id')
-      .eq('id', caller.id)
-      .single()
-
-    const allowed =
-      recipientId === caller.id || recipientId === callerProfile?.partner_id
-    if (!allowed) {
-      return new Response(JSON.stringify({ error: 'Forbidden' }), {
-        status: 403,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      })
-    }
-
-    // Берём подписки получателя
-    const { data: subs, error } = await supabase
-      .from('push_subscriptions')
-      .select('subscription')
-      .eq('user_id', recipientId)
-
-    if (error) throw error
-    if (!subs || subs.length === 0) {
-      return new Response(JSON.stringify({ sent: 0, reason: 'no subscriptions' }), {
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      })
-    }
-
-    const vapidPublic  = Deno.env.get('VAPID_PUBLIC_KEY')!
-    const vapidPrivate = Deno.env.get('VAPID_PRIVATE_KEY')!
-    const vapidSubject = Deno.env.get('VAPID_SUBJECT') || 'mailto:admin@example.com'
-
-    webpush.setVapidDetails(vapidSubject, vapidPublic, vapidPrivate)
-
-    const payload = JSON.stringify({ title, body })
-    const results = await Promise.allSettled(
-      subs.map(row => webpush.sendNotification(row.subscription, payload))
-    )
-
-    // Удаляем протухшие подписки (410 Gone)
-    const expiredEndpoints: string[] = []
-    results.forEach((r, i) => {
-      if (r.status === 'rejected') {
-        const statusCode = (r.reason as any)?.statusCode
-        if (statusCode === 410 || statusCode === 404) {
-          expiredEndpoints.push((subs[i].subscription as any).endpoint)
-        }
-      }
-    })
-
-    if (expiredEndpoints.length > 0) {
-      // Удалить по endpoint нет прямого способа через supabase-js без raw SQL,
-      // поэтому просто удаляем все подписки этого получателя если все протухли
-      if (expiredEndpoints.length === subs.length) {
-        await supabase.from('push_subscriptions').delete().eq('user_id', recipientId)
+    if (caller !== recipientId) {
+      const { data: profiles, error: lookupError } = await client.from('profiles')
+        .select('id,partner_id').in('id', [caller, recipientId])
+      if (lookupError) throw lookupError
+      if (!profiles?.some(p => p.id === caller && p.partner_id === recipientId) ||
+          !profiles.some(p => p.id === recipientId && p.partner_id === caller)) {
+        return reply(403, { error: 'Forbidden' })
       }
     }
-
-    const sent = results.filter(r => r.status === 'fulfilled').length
-    return new Response(JSON.stringify({ sent, total: subs.length }), {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    })
-
-  } catch (err) {
-    console.error('send-notification error:', err)
-    return new Response(JSON.stringify({ error: String(err) }), {
-      status: 500,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    })
+    if (isCall && body.expires <= Date.now()) return reply(200, { sent: 0 })
+    const message = isCall ? { kind: 'call', id: body.id, video: body.video, expires: body.expires } : body
+    const sent = await pushToUser(client, recipientId, title, message)
+    return reply(200, { sent })
+  } catch {
+    return reply(500, { error: 'Notification failed' })
   }
 })

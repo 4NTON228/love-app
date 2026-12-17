@@ -1,3 +1,4 @@
+import { useAvatar } from '../hooks/useMedia'
 import { useCrypto } from '../hooks/useCrypto'
 import { useCalls, CallScreen } from './Calls'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
@@ -13,7 +14,7 @@ export const usePair = () => useContext(PairContext)
 
 export function Portrait({ person }) {
   const [failed, setFailed] = useState(null)
-  const url = person?.avatar_url
+  const url = useAvatar(person?.avatar_url)
   return url && failed !== url
     ? <img className="portrait" src={url} alt="" onError={() => setFailed(url)}/>
     : <span className="portrait">{person?.name?.slice(0,1).toUpperCase() || '·'}</span>

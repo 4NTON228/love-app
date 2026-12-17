@@ -9,7 +9,7 @@ import ChatRecorder from './ChatRecorder'
 import { describeMessage, swipeDistance, attachmentFields } from '../lib/chatActions'
 import { fetchHistory, upsertMessage } from '../lib/chatHistory'
 import './Chat.css'
-import { useChatMedia } from '../hooks/useMedia'
+import { useChatMedia, useAvatar } from '../hooks/useMedia'
 import { compressImage, deleteWithMedia, removeMedia, uploadChatFile } from '../lib/mediaUtils'
 import { useState, useEffect, useRef, memo, useMemo, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
@@ -670,7 +670,7 @@ export default function Chat({ question, session, profile, darkMode, onNavigate,
     if (!profile?.partner_id) return
     const { data } = await supabase
       .from('profiles')
-      .select('*')
+      .select('id,name,avatar_url,last_seen')
       .eq('id', profile.partner_id)
       .single()
     if (!data) return
@@ -1051,7 +1051,7 @@ export default function Chat({ question, session, profile, darkMode, onNavigate,
 
   const pinnedMsg = messages.findLast(m => m.is_pinned)
   const partnerName = partner?.name || (pid ? 'Партнёр' : 'Партнёр не подключён')
-  const partnerAvatar = partner?.avatar_url
+  const partnerAvatar = useAvatar(partner?.avatar_url)
 
   if (loading) return <div className="launch">Загружаем чат…</div>
   if (!pid) return <div className="chat-room"><div className="chat-welcome">

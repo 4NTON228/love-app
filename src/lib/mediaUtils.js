@@ -12,6 +12,9 @@
  */
 
 import { supabase } from './supabase'
+import { mediaLocation } from './mediaLocation'
+
+export const locate = value => mediaLocation(value,import.meta.env.VITE_SUPABASE_URL)
 import {
   generateFileKey,
   encryptFile,
@@ -106,12 +109,19 @@ export const isPrivate = url => typeof url === 'string' && url.startsWith(prefix
 const pathOf = ref => ref.slice(prefix.length)
 
 // The DB holds permanent object references, never time-limited URLs.
-async function put(uid, pid, blob) {
+async function put(uid, pid, blob, label='') {
   if (!uid) throw new Error('Войдите в аккаунт')
-  const path = [uid, pid || 'solo', crypto.randomUUID()].join('/')
+  const path = [uid, pid || 'solo', label + crypto.randomUUID()].join('/')
   const { error } = await storage().upload(path, blob, { contentType: blob.type, cacheControl: '0' })
   if (error) throw error
   return prefix + path
+}
+
+export async function uploadAvatar(file, uid) {
+  const err = validateImageFile(file)
+  if (err) throw new Error(err)
+  const jpeg = await canvasToBlob(await loadImage(file), 640, FULL_QUALITY)
+  return put(uid, null, jpeg, 'avatar-')
 }
 
 export async function uploadPhoto(file, uid, pid) {
@@ -165,7 +175,13 @@ export async function uploadChatFile(file, uid, pid, roomKey) {
 }
 
 export async function downloadAndDecrypt(ref, meta, roomKeys) {
-  if (!isPrivate(ref) || !meta) throw new Error('Missing media metadata')
+  const file = locate(ref)
+  if (file?.bucket === 'photos') {
+    const { data, error } = await supabase.storage.from('photos').download(file.path)
+    if (error || !data) throw new Error('Missing attachment')
+    return URL.createObjectURL(data)
+  }
+  if (!file || !meta) throw new Error('Missing media metadata')
   let key
   for (const roomKey of roomKeys) {
     try { key = await decryptFileKey(meta.file_key_enc, roomKey); break }
@@ -183,12 +199,21 @@ export async function downloadAndDecrypt(ref, meta, roomKeys) {
 
 export async function signPhotos(refs) {
   const links = {}
-  for (let i = 0; i < refs.length; i += 100) {
-    const paths = refs.slice(i, i + 100).map(pathOf)
-    const { data, error } = await storage().createSignedUrls(paths, 900)
-    if (error) throw error
-    for (const item of data) {
-      if (item.signedUrl) links[prefix + item.path] = item.signedUrl
+  for (const bucket of ['pair-media','photos']) {
+    const paths = new Map()
+    for (const ref of refs) {
+      const file = locate(ref)
+      if (file?.bucket !== bucket) continue
+      if (!paths.has(file.path)) paths.set(file.path, [])
+      paths.get(file.path).push(ref)
+    }
+    const names = [...paths.keys()]
+    for (let i = 0; i < names.length; i += 100) {
+      const { data, error } = await supabase.storage.from(bucket).createSignedUrls(names.slice(i,i+100), 900)
+      if (error) throw error
+      for (const item of data) {
+        if (item.signedUrl) for (const ref of paths.get(item.path) || []) links[ref] = item.signedUrl
+      }
     }
   }
   return links

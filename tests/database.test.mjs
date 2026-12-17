@@ -130,3 +130,76 @@ test('Partners share completion and pinning, with independent reactions and inco
       delete from messages where id='${a}'; delete from plans where id='${a}'`)
   }
 })
+
+
+test('Legacy photos remain owner-bound, with only referenced files shared to the original pair', async()=>{
+  const sql=await migration('20261217093227_limit_legacy_media')
+  const visible=async id=>{
+    await db.exec("set role authenticated; set app.uid = '"+id+"'")
+    const rows=(await db.query("select name from storage.objects where bucket_id='photos' or name like '%/solo/avatar-%' order by name")).rows
+    await db.exec("reset role")
+    return rows.map(r=>r.name)
+  }
+  await db.exec(`begin;
+    alter table profiles add column avatar_url text;
+    alter table messages add column photo_url text, add column thumb_url text, add column audio_url text, add column video_url text;
+    create table moments(user_id uuid,photo_url text,thumb_url text);
+    create table calendar_events(user_id uuid,photo_url text,thumb_url text);
+    grant select on moments,calendar_events,messages to authenticated;
+    insert into storage.objects values ('old.jpg','${a}','photos'),('unused.jpg','${a}','photos'),
+      ('${a}/solo/avatar-one','${a}','pair-media'),('${a}/solo/avatar-two','${a}','pair-media');
+    insert into moments values ('${a}','https://example.test/storage/v1/object/public/photos/old.jpg?v=2',null);
+    update profiles set avatar_url='pair-media:${a}/solo/avatar-one' where id='${a}';
+    create policy view_photos on storage.objects for select using(bucket_id='photos');
+  `)
+  try {
+    await db.exec(sql)
+    assert.equal((await visible(a)).length,4)
+    assert.deepEqual(await visible(b),[a+'/solo/avatar-one','old.jpg'])
+    assert.deepEqual(await visible(c),[])
+    await db.exec('savepoint remove_moment; delete from moments')
+    assert.deepEqual(await visible(b),[a+'/solo/avatar-one'])
+    assert.equal((await visible(a)).length,4)
+    await db.exec('rollback to remove_moment')
+    await db.exec(`update profiles set partner_id='${c}' where id='${a}';
+      update profiles set partner_id='${a}' where id='${c}';`)
+    await db.exec(sql)
+    assert.deepEqual(await visible(b),[])
+    assert.deepEqual(await visible(c),[a+'/solo/avatar-one'])
+  } finally {await db.exec('rollback')}
+})
+
+test('Reminder schedule preserves both jobs, refuses incomplete setup and stores no secret in job text', async()=>{
+  const sql=await readFile('supabase/reminder-schedules.sql','utf8')
+  await db.exec(`begin;
+    create schema vault;
+    create table vault.decrypted_secrets(name text,decrypted_secret text);
+    insert into vault.decrypted_secrets values ('love_reminder_origin','https://fixture.supabase.co');
+    create schema cron;
+    create table cron.job(jobid bigint,jobname text,active boolean,command text);
+    insert into cron.job values(1,'daily-reminders',true,'https://fixture.supabase.co/functions/v1/daily-reminders'),
+      (2,'meeting-reminder',true,'https://fixture.supabase.co/functions/v1/meeting-reminder');
+    create function cron.alter_job(id bigint, command text) returns void language sql as
+      'update cron.job set command=$2 where jobid=$1';
+    savepoint before_setup;`)
+  try {
+    await db.exec(await migration('20261217132321_reminder_verifier'))
+    await db.exec('savepoint before_setup')
+    await assert.rejects(db.exec(sql),/Check reminder Vault settings/)
+    await db.exec("rollback to before_setup; insert into vault.decrypted_secrets values ('love_reminder_token', repeat('Z',48))")
+    await db.exec(sql)
+    await db.exec(sql)
+    assert.equal(await scalar("select length(fingerprint) from public.love_job_auth"),64)
+    for (const role of ['anon','authenticated']) {
+      assert.equal(await scalar("select has_table_privilege($1,'public.love_job_auth','SELECT')",[role]),false)
+    }
+    assert.equal(await scalar("select has_table_privilege('service_role','public.love_job_auth','SELECT')"),true)
+    const jobs=(await db.query('select * from cron.job')).rows
+    assert.equal(jobs.length,2)
+    for (const job of jobs) {
+      assert.ok(job.command.includes('/functions/v1/'+job.jobname))
+      assert.match(job.command,/love_reminder_token/)
+      assert.doesNotMatch(job.command,/ZZZZZ/)
+    }
+  } finally {await db.exec('rollback')}
+})

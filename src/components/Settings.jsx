@@ -1,10 +1,12 @@
+import { useAvatar } from '../hooks/useMedia'
+import { uploadAvatar } from '../lib/mediaUtils'
 import { testCallRoute } from '../lib/callNetwork'
 import { PartnerRow } from './Pair'
 import { useBackLayer } from '../hooks/useBack'
 import { exportBackup, restoreBackup, forgetIdentity, generateIdentityKeys, getIdentity, saveIdentityKeys, fingerprint } from '../lib/crypto'
 import { useState, useRef, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
-import { subscribeToPush } from '../lib/push'
+import { subscribeToPush, disconnectPush } from '../lib/push'
 import { validateImageFile, toast } from '../lib/helpers'
 import './Settings.css'
 import QRCode from 'qrcode'
@@ -74,12 +76,12 @@ function PartnerSection({ profile }) {
   // Резервная генерация invite_code (обычно код уже создан триггером БД).
   // Нижний регистр обязателен — все RPC ищут код через lower().
   useEffect(() => {
-    if (!profile?.invite_code && profile?.id) {
-      const code = Math.random().toString(36).slice(2, 10).toLowerCase()
+    if (!profile?.invite_code && profile?.id && !profile?.partner_id) {
+      const code = crypto.randomUUID().slice(0,8)
       supabase.from('profiles').update({ invite_code: code }).eq('id', profile.id)
         .then(({ error }) => { if (!error) setInviteCode(code) })
     }
-  }, [profile?.id, profile?.invite_code])
+  }, [profile?.id, profile?.invite_code, profile?.partner_id])
 
   const inviteLink = inviteCode
     ? `${window.location.origin}/?invite=${inviteCode}`
@@ -179,7 +181,7 @@ export default function Settings({ session, profile, onProfileUpdate }) {
   const [saving, setSaving] = useState(false)
   const [savingAvatar, setSavingAvatar] = useState(false)
   const [saved, setSaved] = useState(false)
-  const [avatarPreview, setAvatarPreview] = useState(profile?.avatar_url || null)
+  const avatarPreview = useAvatar(profile?.avatar_url)
   const preference = 'love.push.' + session.user.id
   const [pushEnabled, setPushEnabled] = useState(false)
   const [pushLoading, setPushLoading] = useState(false)
@@ -187,7 +189,7 @@ export default function Settings({ session, profile, onProfileUpdate }) {
 
   useEffect(() => {
     let mounted = true
-    if (notifPermission() === 'granted' && localStorage.getItem(preference) !== 'off' && 'serviceWorker' in navigator) {
+    if (notifPermission() === 'granted' && localStorage.getItem(preference) === 'on' && 'serviceWorker' in navigator) {
       navigator.serviceWorker.ready.then(reg => reg.pushManager?.getSubscription()).then(sub => {
         if (mounted) setPushEnabled(Boolean(sub))
       }).catch(() => {})
@@ -200,14 +202,8 @@ export default function Settings({ session, profile, onProfileUpdate }) {
     setPushLoading(true)
     try {
       if (pushEnabled) {
-        // Отписаться
+        if (!await disconnectPush(session.user.id)) throw new Error()
         localStorage.setItem(preference, 'off')
-        const reg = await navigator.serviceWorker.ready
-        const sub = await reg.pushManager.getSubscription()
-        if (sub) {
-          await sub.unsubscribe()
-          await supabase.from('push_subscriptions').delete().eq('user_id', session.user.id)
-        }
         setPushEnabled(false)
       } else {
         // Подписаться
@@ -230,19 +226,15 @@ export default function Settings({ session, profile, onProfileUpdate }) {
     if (fileErr) { toast.error(fileErr); return }
     setSavingAvatar(true)
     try {
-      const ext = file.type.split('/')[1] || 'jpg'
-      const path = `avatars/${session.user.id}.${ext}`
-      const { error: upErr } = await supabase.storage.from('photos').upload(path, file, { upsert: true })
-      if (upErr) throw upErr
-      const { data } = supabase.storage.from('photos').getPublicUrl(path)
-      const url = data.publicUrl + '?t=' + Date.now()
-      await supabase.from('profiles').update({ avatar_url: url }).eq('id', session.user.id)
-      setAvatarPreview(url)
+      const url = await uploadAvatar(file,session.user.id)
+      const {error} = await supabase.from('profiles').update({avatar_url:url})
+        .eq('id',session.user.id).select('id').single()
+      if (error) throw error
       onProfileUpdate?.()
       toast.success('Фото обновлено')
-    } catch (err) {
+    } catch {
       toast.error('Не удалось загрузить фото')
-      console.error(err)
+      console.warn('Avatar update failed')
     }
     setSavingAvatar(false)
   }
@@ -285,7 +277,11 @@ export default function Settings({ session, profile, onProfileUpdate }) {
   }
 
   async function handleLogout() {
-    await supabase.auth.signOut()
+    localStorage.setItem(preference,'off')
+    const disconnected=await disconnectPush(session.user.id)
+    if (!disconnected) alert('Пуши могут приходить после выхода. Отключите уведомления в настройках устройства.')
+    const {error}=await supabase.auth.signOut()
+    if (error) toast.error('Не удалось выйти. Проверьте соединение и повторите.')
   }
 
   async function handleDeleteAccount() {
@@ -301,6 +297,7 @@ export default function Settings({ session, profile, onProfileUpdate }) {
       const { error } = await supabase.rpc('delete_user_account')
       if (error) throw error
       // Очищаем localStorage
+      await disconnectPush()
       forgetIdentity(session.user.id)
       localStorage.removeItem(preference)
       for (const k of Object.keys(localStorage)) {

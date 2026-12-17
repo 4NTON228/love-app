@@ -24,21 +24,6 @@ export function validateImageFile(file) {
   return null
 }
 
-/**
- * Upload a file to Supabase Storage and return the public URL.
- * Throws on error.
- */
-export async function uploadPhoto(file, path) {
-  const err = validateImageFile(file)
-  if (err) throw new Error(err)
-
-  const { error: upErr } = await supabase.storage.from('photos').upload(path, file, { upsert: true })
-  if (upErr) throw new Error(`Ошибка загрузки: ${upErr.message}`)
-
-  const { data } = supabase.storage.from('photos').getPublicUrl(path)
-  return data.publicUrl
-}
-
 // ── Supabase error handling ──────────────────────────────────────
 
 const PG_ERROR_MESSAGES = {

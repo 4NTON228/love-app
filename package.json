@@ -7,25 +7,27 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "lint": "eslint src --ext .js,.jsx --report-unused-disable-directives --max-warnings 0",
-    "test": "node --test tests/*.test.mjs"
+    "lint": "eslint src --max-warnings 0",
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "node tests/auth.browser.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.95.3",
-    "date-fns": "^3.6.0",
     "lucide-react": "^0.303.0",
     "qrcode": "^1.5.4",
     "react": "^18.2.0",
-    "react-dom": "^18.2.0",
-    "react-router-dom": "^6.30.3"
+    "react-dom": "^18.2.0"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",
+    "@eslint/js": "9.39.5",
     "@types/react": "^18.2.0",
-    "@vitejs/plugin-react": "^4.2.0",
-    "eslint": "^8.57.0",
+    "@vitejs/plugin-react": "5.2.0",
+    "eslint": "^9.39.0",
     "eslint-plugin-react": "^7.34.1",
-    "eslint-plugin-react-hooks": "^4.6.2",
-    "vite": "^5.0.0"
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "globals": "^16.5.0",
+    "playwright": "1.62.1",
+    "vite": "7.3.8"
   }
 }

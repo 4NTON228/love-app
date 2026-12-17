@@ -1,3 +1,4 @@
+import { useAvatar } from '../hooks/useMedia'
 import { useState, useRef, useEffect } from 'react'
 import { Phone, PhoneOff, Video, VideoOff, Mic, MicOff, Volume2 } from 'lucide-react'
 import { callSession } from '../lib/calls'
@@ -101,6 +102,7 @@ export function CallScreen({calls,partner}) {
   const [seconds,setSeconds]=useState(0)
   const [mute,setMute]=useState(false)
   const [hide,setHide]=useState(false)
+  const avatar=useAvatar(partner?.avatar_url)
   const name=partner?.name || 'Партнёр'
   useEffect(()=>{
     document.querySelectorAll('.chat-room audio,.chat-room video').forEach(el=>el.pause())
@@ -124,7 +126,7 @@ export function CallScreen({calls,partner}) {
       {phase==='connected' && route && <small>{route}</small>}
     </header>
     {(!video || !remote) && <div className={'caller'+(incoming?' ringing':'')}>
-      {partner?.avatar_url ? <img src={partner.avatar_url} alt=""/> : name.slice(0,1)}
+      {avatar ? <img src={avatar} alt=""/> : name.slice(0,1)}
     </div>}
     <footer>
       {local && <button aria-pressed={mute} aria-label={mute?'Включить микрофон':'Выключить микрофон'} onClick={()=>{

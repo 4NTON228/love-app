@@ -1,3 +1,4 @@
+import { LINK_TTL } from './sessionCache.js'
 /**
  * Media pipeline utilities.
  *
@@ -131,14 +132,22 @@ export async function uploadPhoto(file, uid, pid) {
 }
 
 export async function processAndUpload(file, uid, pid) {
-  const full = await uploadPhoto(file, uid, pid)
-  try {
-    const thumb = await put(uid, pid, await createThumbnail(file))
-    return { full, thumb }
-  } catch (error) {
-    await removeMedia(uid, [full])
-    throw error
+  const err = validateImageFile(file)
+  if (err) throw new Error(err)
+  // Decode the original once. A GIF stays animated in the viewer, with
+  // a small still for the grid instead of a second copy of the entire file.
+  const image = await loadImage(file)
+  const results = await Promise.allSettled([
+    file.type === 'image/gif' ? put(uid,pid,file)
+      : canvasToBlob(image,MAX_FULL_W,FULL_QUALITY).then(blob => put(uid,pid,blob)),
+    canvasToBlob(image,THUMB_W,THUMB_QUALITY).then(blob => put(uid,pid,blob)),
+  ])
+  const failure = results.find(item => item.status === 'rejected')
+  if (failure) {
+    await removeMedia(uid,results.map(item => item.value))
+    throw failure.reason
   }
+  return { full:results[0].value, thumb:results[1].value }
 }
 
 // Never derive deletion targets from arbitrary URLs or another user's paths.
@@ -198,23 +207,27 @@ export async function downloadAndDecrypt(ref, meta, roomKeys) {
 }
 
 export async function signPhotos(refs) {
-  const links = {}
-  for (const bucket of ['pair-media','photos']) {
-    const paths = new Map()
-    for (const ref of refs) {
-      const file = locate(ref)
-      if (file?.bucket !== bucket) continue
-      if (!paths.has(file.path)) paths.set(file.path, [])
-      paths.get(file.path).push(ref)
-    }
+  const links = Object.create(null)
+  const groups = new Map()
+  for (const ref of refs) {
+    const file = locate(ref)
+    if (!file) continue
+    if (!groups.has(file.bucket)) groups.set(file.bucket, new Map())
+    const paths = groups.get(file.bucket)
+    if (!paths.has(file.path)) paths.set(file.path, [])
+    paths.get(file.path).push(ref)
+  }
+  // Old and new photos may live in different buckets. A failed batch must
+  // not throw away other valid results or block the whole album.
+  await Promise.allSettled([...groups].map(async ([bucket, paths]) => {
     const names = [...paths.keys()]
-    for (let i = 0; i < names.length; i += 100) {
-      const { data, error } = await supabase.storage.from(bucket).createSignedUrls(names.slice(i,i+100), 900)
-      if (error) throw error
+    for (let i=0; i<names.length; i+=100) {
+      const {data,error} = await supabase.storage.from(bucket).createSignedUrls(names.slice(i,i+100),LINK_TTL)
+      if (error || !data) continue
       for (const item of data) {
         if (item.signedUrl) for (const ref of paths.get(item.path) || []) links[ref] = item.signedUrl
       }
     }
-  }
+  }))
   return links
 }

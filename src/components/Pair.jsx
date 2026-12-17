@@ -1,4 +1,6 @@
-import { useAvatar } from '../hooks/useMedia'
+import { useAvatar, MediaContext } from '../hooks/useMedia'
+import { createLinkCache, createSnapshots } from '../lib/sessionCache'
+import { signPhotos } from '../lib/mediaUtils'
 import { useCrypto } from '../hooks/useCrypto'
 import { useCalls, CallScreen } from './Calls'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
@@ -94,6 +96,9 @@ function PartnerCard({ close, write }) {
 
 export default function Pair({ uid, profile, onNavigate, tab, children }) {
   const pid = profile?.partner_id
+  // App keys this provider by both user IDs. Leaving the pair drops the cache.
+  const [media] = useState(() => createLinkCache(signPhotos))
+  const [snapshots] = useState(() => createSnapshots())
   const [data, setData] = useState({})
   const [show, setShow] = useState(false)
   const [attempt, retry] = useState(0)
@@ -109,7 +114,7 @@ export default function Pair({ uid, profile, onNavigate, tab, children }) {
       if (document.hidden) return
       const request = ++version
       const [person, couple] = await Promise.all([
-        supabase.from('profiles').select('name,avatar_url,birthday').eq('id',pid).maybeSingle(),
+        supabase.from('profiles').select('id,name,avatar_url,birthday,last_seen').eq('id',pid).maybeSingle(),
         supabase.from('couples').select('couple_start_date')
           .or(`user_a.eq.${uid},user_b.eq.${uid}`).eq('status','active').maybeSingle(),
       ])
@@ -129,16 +134,16 @@ export default function Pair({ uid, profile, onNavigate, tab, children }) {
       window.removeEventListener('online',load)
       document.removeEventListener('visibilitychange',load)
     }
-  }, [pid, uid, profile, attempt])
+  }, [pid, uid, profile?.couple_start_date, attempt])
 
   const openPartner = () => { setShow(true); refresh() }
   const close = () => setShow(false)
-  return <PairContext.Provider value={{ ...data, calls, keys, start:data.start || profile?.couple_start_date, hugs, openPartner, show, refresh, tab }}>
+  return <MediaContext.Provider value={media}><PairContext.Provider value={{ ...data, snapshots, calls, keys, start:data.start || profile?.couple_start_date, hugs, openPartner, show, refresh, tab }}>
     {children}
     {calls.view && <CallScreen calls={calls} partner={data.partner}/>}
     {pid && (show ? <PartnerCard close={close} write={() => {
       close()
       if (tab !== 'chat') onNavigate('chat')
     }}/> : <HugNotice/>)}
-  </PairContext.Provider>
+  </PairContext.Provider></MediaContext.Provider>
 }

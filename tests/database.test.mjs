@@ -157,9 +157,15 @@ test('Legacy photos remain owner-bound, with only referenced files shared to the
     assert.equal((await visible(a)).length,4)
     assert.deepEqual(await visible(b),[a+'/solo/avatar-one','old.jpg'])
     assert.deepEqual(await visible(c),[])
+    await db.exec(await migration('20261217135010_private_photo_previews'))
+    await db.exec(`insert into storage.objects values ('small-v1/old.jpg.jpg',null,'photos'),
+      ('small-v1/unused.jpg.jpg',null,'photos')`)
+    assert.equal((await visible(a)).length,5)
+    assert.deepEqual(await visible(b),[a+'/solo/avatar-one','old.jpg','small-v1/old.jpg.jpg'])
+    assert.deepEqual(await visible(c),[])
     await db.exec('savepoint remove_moment; delete from moments')
     assert.deepEqual(await visible(b),[a+'/solo/avatar-one'])
-    assert.equal((await visible(a)).length,4)
+    assert.equal((await visible(a)).length,5)
     await db.exec('rollback to remove_moment')
     await db.exec(`update profiles set partner_id='${c}' where id='${a}';
       update profiles set partner_id='${a}' where id='${c}';`)

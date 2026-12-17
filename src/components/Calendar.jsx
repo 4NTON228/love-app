@@ -1,9 +1,11 @@
+import { usePair } from './Pair'
+import { pairRows, resultOf } from '../lib/pairRows'
 import { useBackLayer } from '../hooks/useBack'
 import './Calendar.css'
 import { localDay as keyOf } from '../lib/sections'
 import { usePhotos } from '../hooks/useMedia'
 import { uploadPhoto, deleteWithMedia, removeMedia } from '../lib/mediaUtils'
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase } from '../lib/supabase'
 import { sendPushNotification } from '../lib/push'
@@ -42,14 +44,17 @@ export default function Calendar({ session, profile, initialDay }) {
   const uid = session?.user?.id
   const pid = profile?.partner_id
 
-  const [eventRows, setEvents] = useState([])
-  const events = usePhotos(eventRows)
-  const [photoRows, setPhotos] = useState([])
+  const {snapshots,partner,start} = usePair()
+  const version = useRef(0)
+  const [eventRows, setEvents] = useState(() => snapshots.read('calendar_events') || [])
+  const events = usePhotos(eventRows, false)
+  const [photoRows, setPhotos] = useState(() => snapshots.read('moments') || [])
   const photos = usePhotos(photoRows)
-  const [plans, setPlans] = useState([])
+  const [plans, setPlans] = useState(() => snapshots.read('plans') || [])
   const [error, setError] = useState(false)
-  const [special, setSpecial] = useState({ partnerName: '', partnerBday: null, coupleStart: null, nextMeeting: null })
-  const [loading, setLoading] = useState(true)
+  const [nextMeeting, setNextMeeting] = useState(() => snapshots.read('nextMeeting'))
+  const special = {partnerName:partner?.name || 'Партнёр', partnerBday:partner?.birthday, coupleStart:start, nextMeeting}
+  const [loading, setLoading] = useState(() => !snapshots.read('calendar_events'))
   const [view, setView] = useState(() => { const n = new Date((initialDay || keyOf()) + 'T12:00:00'); return { y: n.getFullYear(), m: n.getMonth() } })
   const [selected, setSelected] = useState(() => initialDay || keyOf())
   const [lightbox, setLightbox] = useState(null)
@@ -67,40 +72,34 @@ export default function Calendar({ session, profile, initialDay }) {
   })
   const [photoPreview, setPhotoPreview] = useState(null)
 
-  const load = useCallback(async () => {
-    const ids = [uid, pid].filter(Boolean)
-    if (!ids.length) { setLoading(false); return }
-    const scoped = (q) => ids.length === 1 ? q.eq('user_id', ids[0]) : q.in('user_id', ids)
-    const [ev, mo, pl] = await Promise.all([
-      scoped(supabase.from('calendar_events').select('*')),
-      scoped(supabase.from('moments').select('id,title,photo_url,thumb_url,created_at,mood,memory_date,place')),
-      scoped(supabase.from('plans').select('id,title,completed,completed_at,created_at')),
-    ])
-    setError(Boolean(ev.error || mo.error || pl.error))
-    if (ev.data) setEvents(ev.data)
-    if (mo.data) setPhotos(mo.data)
-    if (pl.data) setPlans(pl.data)
+  const load = useCallback(() => {
+    const n = ++version.current
+    setError(false)
+    function apply(setter) {
+      return value => { if (version.current === n && value !== undefined) setter(value) }
+    }
+    const fail = () => { if (version.current === n) setError(true) }
+    pairRows(snapshots,'calendar_events',uid,pid).then(apply(setEvents),fail)
+      .finally(() => { if (version.current === n) setLoading(false) })
+    pairRows(snapshots,'moments',uid,pid).then(apply(setPhotos),fail)
+    pairRows(snapshots,'plans',uid,pid).then(apply(setPlans),fail)
+    snapshots.load('nextMeeting', async () => (await resultOf(
+      supabase.from('couple_settings').select('next_meeting').eq('user_id',uid).maybeSingle()
+    ))?.next_meeting ?? null).then(apply(setNextMeeting),fail)
+  }, [uid, pid, snapshots])
 
-    // Special dates: partner birthday, couple anniversary, next meeting
-    try {
-      const [partnerRes, coupleRes, setRes] = await Promise.all([
-        pid ? supabase.from('profiles').select('name,birthday').eq('id', pid).maybeSingle() : Promise.resolve({ data: null }),
-        pid ? supabase.from('couples').select('couple_start_date')
-          .or(`user_a.eq.${uid},user_b.eq.${uid}`).eq('status','active').maybeSingle() : Promise.resolve({ data:null }),
-        supabase.from('couple_settings').select('next_meeting').eq('user_id',uid).maybeSingle(),
-      ])
-      setSpecial({
-        partnerName: partnerRes.data?.name || 'Партнёр',
-        partnerBday: partnerRes.data?.birthday || null,
-        coupleStart: coupleRes.data?.couple_start_date || profile?.couple_start_date || null,
-        nextMeeting: setRes.data?.next_meeting || null,
-      })
-    } catch (_e) { /* optional */ }
-
-    setLoading(false)
-  }, [uid, pid, profile?.couple_start_date])
-
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    const cancelRequests = () => { version.current++ }
+    const refresh = () => { if (!document.hidden) load() }
+    refresh()
+    document.addEventListener('visibilitychange',refresh)
+    window.addEventListener('online',refresh)
+    return () => {
+      cancelRequests()
+      document.removeEventListener('visibilitychange',refresh)
+      window.removeEventListener('online',refresh)
+    }
+  }, [load])
 
   /* day -> { events, photos, plans } */
   const byDay = useMemo(() => {
@@ -202,6 +201,7 @@ export default function Calendar({ session, profile, initialDay }) {
         throw error
       } else {
         setTitle(''); setDescription(''); setEventDate(''); setEmoji('🤍'); setPhoto(null); setPhotoPreview(null)
+        snapshots.forget('calendar_events','upcoming')
         selectDay(eventDate); setShowModal(false); load()
         if (profile?.partner_id) {
           sendPushNotification('Love App', 'Новое событие в календаре', profile.partner_id).catch(() => {})
@@ -215,6 +215,7 @@ export default function Calendar({ session, profile, initialDay }) {
     const result = await deleteWithMedia('calendar_events', id, uid, ['photo_url'])
     if (result === 'failed') return alert('Не удалось удалить событие')
     if (result === 'retained') alert('Событие удалено. Фото могло остаться в хранилище.')
+    snapshots.forget('calendar_events','upcoming')
     load()
   }
 

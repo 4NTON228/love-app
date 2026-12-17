@@ -11,11 +11,24 @@ import Onboarding, { StepPartner } from './components/Onboarding'
 import Home from './components/Home'
 import Navigation from './components/Navigation'
 
-const Chat        = lazy(() => import('./components/Chat'))
-const Calendar    = lazy(() => import('./components/Calendar'))
-const Moments     = lazy(() => import('./components/Moments'))
-const Plans       = lazy(() => import('./components/Plans'))
-const Settings = lazy(() => import('./components/Settings'))
+const screens = {
+  chat: () => import('./components/Chat'),
+  calendar: () => import('./components/Calendar'),
+  moments: () => import('./components/Moments'),
+  plans: () => import('./components/Plans'),
+  settings: () => import('./components/Settings'),
+}
+const Chat = lazy(screens.chat)
+const Calendar = lazy(screens.calendar)
+const Moments = lazy(screens.moments)
+const Plans = lazy(screens.plans)
+const Settings = lazy(screens.settings)
+
+// Start downloading a section as soon as the user presses the tab. No photo
+// or database requests are made for unvisited screens.
+function prepareTab(id) {
+  if (Object.hasOwn(screens,id)) screens[id]().catch(() => {})
+}
 
 export default function App() {
   const [session, setSession] = useState(null)
@@ -88,6 +101,7 @@ export default function App() {
 
   useEffect(() => {
     const version = generation
+    let profileTimer
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, next) => {
       const userId = next?.user?.id
       const changed = userId !== owner.current
@@ -113,7 +127,10 @@ export default function App() {
       setSession(next)
       setLoading(false)
       // Let the auth callback finish before starting another Supabase request.
-      if (userId && (changed || event !== 'TOKEN_REFRESHED')) setTimeout(() => loadProfile(userId), 0)
+      if (userId && (changed || event !== 'TOKEN_REFRESHED')) {
+        clearTimeout(profileTimer)
+        profileTimer = setTimeout(() => loadProfile(userId), 0)
+      }
     })
     function onSwMessage(e) {
       if (e.data?.type === 'OPEN_CHAT' && e.source === navigator.serviceWorker.controller) setActiveTab('chat')
@@ -121,6 +138,7 @@ export default function App() {
     navigator.serviceWorker?.addEventListener('message', onSwMessage)
     return () => {
       version.current++
+      clearTimeout(profileTimer)
       subscription.unsubscribe()
       navigator.serviceWorker?.removeEventListener('message', onSwMessage)
     }
@@ -207,7 +225,7 @@ export default function App() {
             </div>
           </Suspense>
         </main>
-        <Navigation activeTab={activeTab} setActiveTab={setActiveTab}/>
+        <Navigation prepareTab={prepareTab} activeTab={activeTab} setActiveTab={setActiveTab}/>
       </Pair>
     </div>
   )

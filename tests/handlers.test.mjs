@@ -100,3 +100,14 @@ test('Push proxy serves Web and Node requests without sending any real notificat
   assert.equal(node.json.sent, 1)
   assert.equal(fetch.mock.callCount(), 2)
 })
+
+test('Retired handlers never read a request or contact external services', async () => {
+  for (const slug of ['relationship-keeper', 'swift-handler']) {
+    let handle
+    const code = await readFile('supabase/functions/' + slug + '/index.ts','utf8')
+    runInNewContext(code, { Response, Deno: { serve: fn => { handle = fn } } })
+    const response = await handle(new Proxy({}, { get() { throw new Error('Unexpected request read') } }))
+    assert.equal(response.status,410)
+    assert.equal(await response.text(),'')
+  }
+})

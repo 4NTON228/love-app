@@ -203,3 +203,30 @@ test('Reminder schedule preserves both jobs, refuses incomplete setup and stores
     }
   } finally {await db.exec('rollback')}
 })
+
+test('Pair helpers deny guests but preserve logged-in calls and invite generation',async()=>{
+  await db.exec(`begin;
+    create function public.get_partner_id() returns uuid language sql stable as
+      'select partner_id from public.profiles where id=auth.uid()';
+    create function public.get_couple_id() returns uuid language sql stable as 'select auth.uid()';
+    create function public.generate_invite_code() returns trigger language plpgsql as $$
+      begin new.code=lower(substring(replace(gen_random_uuid()::text,'-',''),1,8)); return new; end $$;
+    create table test_invites(code text);
+    create trigger make_invite before insert on test_invites
+      for each row execute function public.generate_invite_code();
+    grant execute on function public.get_partner_id(), public.get_couple_id() to anon;`)
+  try {
+    const sql=await migration('20261217133245_restrict_pair_helpers')
+    await db.exec(sql)
+    await db.exec(sql)
+    for (const fn of ['get_partner_id','get_couple_id']) {
+      const can=role=>scalar("select has_function_privilege($1,$2,'execute')",[role,'public.'+fn+'()'])
+      assert.equal(await can('anon'),false)
+      assert.equal(await can('authenticated'),true)
+      assert.equal(await can('service_role'),true)
+    }
+    assert.match(await scalar('insert into test_invites default values returning code'),/^[0-9a-f]{8}$/)
+    await db.exec("set role authenticated; set app.uid = '"+a+"'")
+    assert.equal(await scalar('select public.get_partner_id()'),b)
+  } finally {await db.exec('rollback')}
+})

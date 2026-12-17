@@ -209,6 +209,10 @@
   .chat-room .chat-head .chat-profile { gap:6px }
   .chat-room .chat-name { font-size:15px }
 }
+.circle .media-wait {
+  display:block; width:min(52vw,210px); max-width:100%; aspect-ratio:1;
+  border-radius:50%; padding:16px; background:#33242e; color:#ffe3ef;
+}
 .circle-player { display:block; position:relative; width:min(52vw,210px); max-width:100%; aspect-ratio:1; border-radius:50%; cursor:pointer; padding:3px; background:conic-gradient(var(--rose) var(--played,0deg),#ffffff36 0); box-shadow:0 4px 20px #0004; user-select:none }
 .circle-player[data-open] { width:min(74vw,360px,52dvh) }
 .circle-player video { display:block; width:100%; height:100%; object-fit:cover; border-radius:50%; background:#221724; pointer-events:none }

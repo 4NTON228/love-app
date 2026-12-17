@@ -1,3 +1,4 @@
+import { LINK_TTL } from './sessionCache.js'
 /**
  * Media pipeline utilities.
  *
@@ -131,14 +132,22 @@ export async function uploadPhoto(file, uid, pid) {
 }
 
 export async function processAndUpload(file, uid, pid) {
-  const full = await uploadPhoto(file, uid, pid)
-  try {
-    const thumb = await put(uid, pid, await createThumbnail(file))
-    return { full, thumb }
-  } catch (error) {
-    await removeMedia(uid, [full])
-    throw error
+  const err = validateImageFile(file)
+  if (err) throw new Error(err)
+  // Decode the original once. A GIF stays animated in the viewer, with
+  // a small still for the grid instead of a second copy of the entire file.
+  const image = await loadImage(file)
+  const results = await Promise.allSettled([
+    file.type === 'image/gif' ? put(uid,pid,file)
+      : canvasToBlob(image,MAX_FULL_W,FULL_QUALITY).then(blob => put(uid,pid,blob)),
+    canvasToBlob(image,THUMB_W,THUMB_QUALITY).then(blob => put(uid,pid,blob)),
+  ])
+  const failure = results.find(item => item.status === 'rejected')
+  if (failure) {
+    await removeMedia(uid,results.map(item => item.value))
+    throw failure.reason
   }
+  return { full:results[0].value, thumb:results[1].value }
 }
 
 // Never derive deletion targets from arbitrary URLs or another user's paths.
@@ -161,7 +170,7 @@ export async function deleteWithMedia(table, id, uid, columns) {
   return removed ? 'deleted' : 'retained'
 }
 
-export async function uploadChatFile(file, uid, pid, roomKey) {
+export async function uploadChatFile(file, uid, pid, roomKey, cache) {
   if (!pid || !roomKey) throw new Error('Дождитесь обмена ключами')
   if (file.size > 48 * 1024 * 1024) throw new Error('Максимальный размер файла — 48 МБ')
   const fileKey = await generateFileKey()
@@ -170,11 +179,13 @@ export async function uploadChatFile(file, uid, pid, roomKey) {
     iv, encryptedFileKeyEnvelope: await encryptFileKey(fileKey, roomKey),
     mimeType: file.type.split(';')[0], originalSize: file.size,
   })
-  const ref = await put(uid, pid, new Blob([encryptedBuffer], { type: 'application/octet-stream' }))
+  const encrypted = new Blob([encryptedBuffer], { type: 'application/octet-stream' })
+  const ref = await put(uid, pid, encrypted)
+  cache?.put(ref, encrypted)
   return { ref, meta }
 }
 
-export async function downloadAndDecrypt(ref, meta, roomKeys) {
+export async function downloadAndDecrypt(ref, meta, roomKeys, cache) {
   const file = locate(ref)
   if (file?.bucket === 'photos') {
     const { data, error } = await supabase.storage.from('photos').download(file.path)
@@ -188,33 +199,47 @@ export async function downloadAndDecrypt(ref, meta, roomKeys) {
     catch { /* try older partner keys */ }
   }
   if (!key) throw new Error('No matching key')
-  const { data, error } = await storage().download(pathOf(ref))
-  if (error) throw error
+  const download = async () => {
+    const { data, error } = await storage().download(file.path)
+    if (error || !data) throw error || new Error('Missing attachment')
+    return data
+  }
   const iv = Uint8Array.from(atob(meta.iv), c => c.charCodeAt(0))
-  const plain = await decryptFile(await data.arrayBuffer(), key, iv)
+  const data = await (cache ? cache.get(ref, download) : download())
+  let plain
+  try {
+    plain = await decryptFile(await data.arrayBuffer(), key, iv)
+  } catch (error) {
+    cache?.forget(ref)
+    throw error
+  }
   const type = /^(audio|video)\/[a-z0-9.+-]+$/.test(meta.mime) || ALLOWED_TYPES.includes(meta.mime)
     ? meta.mime : 'application/octet-stream'
   return URL.createObjectURL(new Blob([plain], { type }))
 }
 
 export async function signPhotos(refs) {
-  const links = {}
-  for (const bucket of ['pair-media','photos']) {
-    const paths = new Map()
-    for (const ref of refs) {
-      const file = locate(ref)
-      if (file?.bucket !== bucket) continue
-      if (!paths.has(file.path)) paths.set(file.path, [])
-      paths.get(file.path).push(ref)
-    }
+  const links = Object.create(null)
+  const groups = new Map()
+  for (const ref of refs) {
+    const file = locate(ref)
+    if (!file) continue
+    if (!groups.has(file.bucket)) groups.set(file.bucket, new Map())
+    const paths = groups.get(file.bucket)
+    if (!paths.has(file.path)) paths.set(file.path, [])
+    paths.get(file.path).push(ref)
+  }
+  // Old and new photos may live in different buckets. A failed batch must
+  // not throw away other valid results or block the whole album.
+  await Promise.allSettled([...groups].map(async ([bucket, paths]) => {
     const names = [...paths.keys()]
-    for (let i = 0; i < names.length; i += 100) {
-      const { data, error } = await supabase.storage.from(bucket).createSignedUrls(names.slice(i,i+100), 900)
-      if (error) throw error
+    for (let i=0; i<names.length; i+=100) {
+      const {data,error} = await supabase.storage.from(bucket).createSignedUrls(names.slice(i,i+100),LINK_TTL)
+      if (error || !data) continue
       for (const item of data) {
         if (item.signedUrl) for (const ref of paths.get(item.path) || []) links[ref] = item.signedUrl
       }
     }
-  }
+  }))
   return links
 }

@@ -241,7 +241,7 @@ const Message = memo(function Message({ msg:raw, roomKeys, isMine, dark, uid, pa
       lastTap.current = 0
     } else lastTap.current = now
   }
-  const compact = raw.is_video_circle && msg.video_url && !waiting
+  const compact = raw.is_video_circle && raw.video_url && (waiting || msg.video_url)
   return <div className={'message-line ' + (isMine ? 'out ' : 'in ') + (isFirst ? 'first ' : '') + (isLast ? 'last' : '')}>
     {offset > 12 && <span className="reply-arrow" style={{opacity:Math.min(1,offset/52)}}><Reply size={18}/></span>}
     <div ref={ref} className="message-body" tabIndex={0} style={{transform:offset ? 'translateX(-'+offset+'px)' : undefined}}
@@ -395,7 +395,8 @@ function SearchOverlay({ messages, favorites, onClose, jump, loadMore, loadingMo
 
 export default function Chat({ question, session, profile, darkMode, onNavigate, onBack }) {
   const [messages, setMessages] = useState([])
-  const [partner, setPartner] = useState(null)
+  const pair = usePair()
+  const [partner, setPartner] = useState(pair.partner || null)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [allLoaded, setAllLoaded] = useState(false)
@@ -423,7 +424,7 @@ export default function Chat({ question, session, profile, darkMode, onNavigate,
   const [replyTo, setReplyTo] = useState(null)
   const [ctxMenu, setCtxMenu] = useState(null)
   const [lightboxUrl, setLightboxUrl] = useState(null)
-  const [partnerLastSeen, setPartnerLastSeen] = useState(null)
+  const [partnerLastSeen, setPartnerLastSeen] = useState(pair.partner?.last_seen || null)
 
   const listRef = useRef(null)
   const photoRef = useRef(null)
@@ -433,7 +434,7 @@ export default function Chat({ question, session, profile, darkMode, onNavigate,
   const typingTimer = useRef(null)
 
   // ── E2EE ────────────────────────────────────────────────────────────────────
-  const { roomKey, roomKeys, cryptoError, refreshKeys } = usePair().keys
+  const { roomKey, roomKeys, cryptoError, refreshKeys } = pair.keys
   const [sendError, setSendError] = useState('')
   const [loadError, setLoadError] = useState(false)
   const beforeEdit = useRef('')
@@ -485,7 +486,7 @@ export default function Chat({ question, session, profile, darkMode, onNavigate,
   }, [roomKeys])
   // ─────────────────────────────────────────────────────────────────────────────
 
-  const { openPartner, show:partnerOpen, calls } = usePair()
+  const { openPartner, show:partnerOpen, calls } = pair
   const recorderBusy = calls.recording
   useEffect(() => () => { recorderBusy.current = false }, [recorderBusy])
   const dark = darkMode
@@ -712,8 +713,11 @@ export default function Chat({ question, session, profile, darkMode, onNavigate,
     let disposed = false
     const invalidate = () => { revision.current++ }
     const changes = new Map()
+    // Mobile browsers often emit both focus and visibilitychange on resume.
+    let lastResume = -Infinity
     const reconnect = () => {
-      if (document.hidden || disposed) return
+      if (document.hidden || disposed || performance.now() - lastResume < 250) return
+      lastResume = performance.now()
       loadMessages()
       loadPartner()
       updateLastSeen()
@@ -833,7 +837,7 @@ export default function Chat({ question, session, profile, darkMode, onNavigate,
     const fields = text ? await messageFields(text, roomKey) : {}
     if (edit && (!text || file)) throw new Error('Правка доступна только для текста')
     if (file) {
-      const { ref, meta } = await uploadChatFile(file, uid, pid, roomKey)
+      const { ref, meta } = await uploadChatFile(file, uid, pid, roomKey, pair.attachments)
       fields[field] = ref
       fields.photo_enc_meta = meta
     }

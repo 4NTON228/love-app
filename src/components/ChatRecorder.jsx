@@ -149,7 +149,7 @@ export default function ChatRecorder({ video, setVideo, recordApi, disabled, onM
     onBusy(true)
     try {
       const request = navigator.mediaDevices.getUserMedia({
-        audio:true, video:isVideo ? { facingMode:'user', width:480, height:480 } : false,
+        audio:true, video:isVideo ? { facingMode:'user', width:480, height:480, frameRate:{ideal:24} } : false,
       })
       job.context = openMeter()
       const stream = await request
@@ -165,7 +165,14 @@ export default function ChatRecorder({ video, setVideo, recordApi, disabled, onM
       }
       const types = isVideo ? ['video/mp4','video/webm'] : ['audio/mp4','audio/webm;codecs=opus','audio/webm']
       const mimeType = types.find(t => MediaRecorder.isTypeSupported(t))
-      const rec = new MediaRecorder(stream, mimeType ? { mimeType } : {})
+      const options = mimeType ? { mimeType } : {}
+      let rec
+      if (isVideo) {
+        try {
+          rec = new MediaRecorder(stream, { ...options, videoBitsPerSecond:800000, audioBitsPerSecond:64000 })
+        } catch { /* Older WebKit versions may reject encoder hints. */ }
+      }
+      rec ??= new MediaRecorder(stream, options)
       job.rec = rec
       const chunks = []
       rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data) }

@@ -1,3 +1,5 @@
+import { usePair } from './Pair'
+import { pairRows } from '../lib/pairRows'
 import { useBackLayer } from '../hooks/useBack'
 import { usePhotos } from '../hooks/useMedia'
 import { localDay } from '../lib/sections'
@@ -13,13 +15,16 @@ import { toast } from '../lib/helpers'
 import { X, Image } from 'lucide-react'
 import './Moments.css'
 
+const byStory = data => [...data].sort((a,b) => storyDate(b).localeCompare(storyDate(a)))
+
 export default function Moments({ session, profile, initialPhoto }) {
   const uid = session?.user?.id
   const pid = profile?.partner_id
-  const [rows, setMoments] = useState([])
+  const {snapshots} = usePair()
+  const [rows, setMoments] = useState(() => byStory(snapshots.read('moments') || []))
   const moments = usePhotos(rows)
   const [showModal, setShowModal] = useState(false)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(() => !snapshots.read('moments'))
   const [saving, setSaving] = useState(false)
   const [uploadStage, setUploadStage] = useState('')
   const [imgErrors, setImgErrors] = useState({})
@@ -56,17 +61,14 @@ export default function Moments({ session, profile, initialPhoto }) {
 
   const loadMoments = useCallback(async () => {
     const n = ++request.current
-    const ids = [uid, pid].filter(Boolean)
-    if (!ids.length) { setLoading(false); return }
-    const q = supabase.from('moments').select('*').order('created_at', { ascending: false })
-    const { data, error } = ids.length === 1
-      ? await q.eq('user_id', ids[0])
-      : await q.in('user_id', ids)
-    if (n !== request.current) return
-    setError(Boolean(error))
-    if (data) setMoments([...data].sort((a,b) => storyDate(b).localeCompare(storyDate(a))))
-    setLoading(false)
-  }, [uid, pid])
+    try {
+      const data = await pairRows(snapshots,'moments',uid,pid)
+      if (n !== request.current || !data) return
+      setError(false)
+      setMoments(byStory(data))
+    } catch { if (n === request.current) setError(true) }
+    finally { if (n === request.current) setLoading(false) }
+  }, [uid, pid, snapshots])
 
   useEffect(() => {
     loadMoments()
@@ -98,6 +100,8 @@ export default function Moments({ session, profile, initialPhoto }) {
       if (editing) {
         const {error} = await supabase.from('moments').update(fields).eq('id',editing).eq('user_id',uid).select('id').single()
         if (error) throw error
+        request.current++
+        snapshots.forget('moments','strip')
         setMoments(list => list.map(m => m.id === editing ? {...m,...fields} : m).sort((a,b) => storyDate(b).localeCompare(storyDate(a))))
         resetForm()
         setShowModal(false)
@@ -121,6 +125,7 @@ export default function Moments({ session, profile, initialPhoto }) {
         throw error
       }
 
+      snapshots.forget('moments','strip')
       resetForm(); setShowModal(false); loadMoments()
       toast.success('Фото добавлено')
       if (profile?.partner_id) {
@@ -145,6 +150,7 @@ export default function Moments({ session, profile, initialPhoto }) {
     const result = await deleteWithMedia('moments', id, uid, ['photo_url', 'thumb_url'])
     if (result === 'failed') { toast.error('Не удалось удалить'); return }
     request.current++
+    snapshots.forget('moments','strip')
     select(null)
     setMoments(prev => prev.filter(m => m.id !== id))
     if (result === 'retained') toast.error('Запись удалена. Файлы могли остаться в хранилище.')

@@ -12,7 +12,7 @@
 //      — секрет AI_API_KEY задаётся в Supabase Dashboard → Secrets
 // ══════════════════════════════════════════════════════════════
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.95.3'
 import { pushToUser, isScheduledRequest } from '../_shared/push.ts'
 
 // ── Заголовки CORS ────────────────────────────────────────────
@@ -99,10 +99,9 @@ Deno.serve(async (req: Request) => {
     }
 
     return new Response(JSON.stringify({ ok: true, ...results }), { headers: cors })
-  } catch (err) {
-    console.error('[relationship-keeper] error:', err)
+  } catch {
     return new Response(
-      JSON.stringify({ error: String(err) }),
+      JSON.stringify({ error: 'Unable to process request' }),
       { status: 500, headers: cors },
     )
   }

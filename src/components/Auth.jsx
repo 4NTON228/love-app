@@ -31,7 +31,7 @@ export default function Auth() {
   async function handleRegister(e) {
     e.preventDefault(); reset()
     if (password !== confirm) { setError('Пароли не совпадают'); return }
-    if (password.length < 6) { setError('Пароль должен быть не менее 6 символов'); return }
+    if (password.length < 10) { setError('Пароль должен быть не менее 10 символов'); return }
     setLoading(true)
     const { error } = await supabase.auth.signUp({
       email, password,
@@ -134,7 +134,7 @@ export default function Auth() {
             </div>
             <div className="auth-field">
               <label className="auth-label">Пароль</label>
-              <input className="auth-input" type="password" placeholder="Минимум 6 символов"
+              <input className="auth-input" type="password" placeholder="Минимум 10 символов"
                 value={password} onChange={e => setPassword(e.target.value)} required autoComplete="new-password" />
             </div>
             <div className="auth-field">
@@ -180,4 +180,42 @@ export default function Auth() {
       </div>
     </div>
   )
+}
+
+
+export function ResetPassword({onDone}) {
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  async function submit(event) {
+    event.preventDefault()
+    if (saving) return
+    if (password !== confirm) return setError('Пароли не совпадают')
+    if (password.length < 10) return setError('Нужно не менее 10 символов')
+    setSaving(true)
+    try {
+      const {error} = await supabase.auth.updateUser({password})
+      if (error) throw error
+      history.replaceState(history.state, '', location.pathname)
+      onDone()
+    } catch {
+      setError('Не удалось изменить пароль. Проверьте соединение или запросите новую ссылку.')
+    } finally { setSaving(false) }
+  }
+  return <div className="auth-bg">
+    <div className="auth-logo-wrap"><Brand/></div>
+    <form className="auth-card" onSubmit={submit}>
+      <h1 className="auth-title">Новый пароль</h1>
+      <p className="auth-subtitle">Придумайте пароль из 10 или более символов.</p>
+      {error && <p role="alert">{error}</p>}
+      <label className="auth-field">Пароль<input className="auth-input" type="password" autoComplete="new-password" value={password}
+        required onChange={e=>setPassword(e.target.value)}/></label>
+      <label className="auth-field">Повторите пароль<input className="auth-input" type="password" autoComplete="new-password"
+        value={confirm} required onChange={e=>setConfirm(e.target.value)}/></label>
+      <button className="auth-btn" disabled={saving}>Сохранить пароль</button>
+      <button type="button" className="auth-link" disabled={saving}
+        onClick={()=>supabase.auth.signOut({scope:'local'})}>Вернуться ко входу</button>
+    </form>
+  </div>
 }

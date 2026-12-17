@@ -183,19 +183,28 @@ export default function Calendar({ session, profile, initialDay }) {
     if (!title.trim() || !eventDate || saving) return
     setSaving(true)
     try {
+      // Link a new reminder to the exact pair, never to a future partner.
+      let coupleId = null
+      if (uid && pid) {
+        const [a,b] = [uid,pid].sort()
+        const { data } = await supabase.from('couples').select('id')
+          .eq('user_a',a).eq('user_b',b).eq('status','active').maybeSingle()
+        coupleId = data?.id || null
+      }
       let photoUrl = null
       if (photo) photoUrl = await uploadPhoto(photo, uid, pid)
       const { error } = await supabase.from('calendar_events').insert({
-        user_id: session.user.id, title, description, event_date: eventDate, emoji, photo_url: photoUrl,
+        user_id: session.user.id, couple_id: coupleId, title, description, event_date: eventDate, emoji, photo_url: photoUrl,
       })
       if (error) {
-        await removeMedia(uid, [photoUrl])
+        // A dropped response can hide a successful insert. Keep that event's photo.
+        if (/^(22|23|42)/.test(error.code)) await removeMedia(uid, [photoUrl])
         throw error
       } else {
         setTitle(''); setDescription(''); setEventDate(''); setEmoji('🤍'); setPhoto(null); setPhotoPreview(null)
         selectDay(eventDate); setShowModal(false); load()
         if (profile?.partner_id) {
-          sendPushNotification(`📅 ${profile?.name || 'Партнёр'} · Новое событие`, `${emoji || '📅'} ${title}`, profile.partner_id, session.user.id).catch(() => {})
+          sendPushNotification('Love App', 'Новое событие в календаре', profile.partner_id).catch(() => {})
         }
       }
     } catch { alert('Не удалось сохранить событие. Проверьте соединение и формат фото.') }

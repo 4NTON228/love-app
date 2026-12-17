@@ -1,3 +1,5 @@
+import { useAvatar } from '../hooks/useMedia'
+import { uploadAvatar } from '../lib/mediaUtils'
 import { useBackLayer } from '../hooks/useBack'
 import Brand from './Brand'
 /**
@@ -78,9 +80,9 @@ function StepWelcome({ onNext, onSignOut }) {
 }
 
 /* ── Шаг 2: Имя + Аватар ── */
-function StepProfile({ value, onChange, onNext }) {
+function StepProfile({ uid, value, onChange, onNext }) {
   const fileRef = useRef()
-  const [avatarPreview, setAvatarPreview] = useState(value.avatar_url || null)
+  const avatarPreview = useAvatar(value.avatar_url)
   const [uploading, setUploading] = useState(false)
 
   async function handleAvatar(e) {
@@ -88,22 +90,12 @@ function StepProfile({ value, onChange, onNext }) {
     if (!file) return
     const fileErr = validateImageFile(file)
     if (fileErr) { alert(fileErr); return }
-    const previewUrl = URL.createObjectURL(file)
-    setAvatarPreview(previewUrl)
     setUploading(true)
     try {
-      const ext = file.type.split('/')[1] || 'jpg'
-      const path = `avatars/${Date.now()}.${ext}`
-      const { error: upErr } = await supabase.storage.from('photos').upload(path, file, { upsert: true })
-      if (!upErr) {
-        const { data } = supabase.storage.from('photos').getPublicUrl(path)
-        onChange({ ...value, avatar_url: data.publicUrl })
-      }
-    } catch (_e) { /* ignore upload errors */ }
-    finally {
-      setUploading(false)
-      // Do NOT revoke previewUrl here — the img element still uses it as src
-    }
+      const avatar_url = await uploadAvatar(file,uid)
+      onChange(previous => ({...previous,avatar_url}))
+    } catch { alert('Не удалось загрузить фото. Попробуйте ещё раз.') }
+    finally { setUploading(false) }
   }
 
   return (
@@ -169,7 +161,7 @@ function StepProfile({ value, onChange, onNext }) {
         />
       </div>
 
-      <NextBtn onClick={onNext} disabled={!value.name?.trim()} />
+      <NextBtn onClick={onNext} disabled={uploading || !value.name?.trim()} />
     </div>
   )
 }
@@ -258,52 +250,49 @@ function StepRelationship({ value, onChange, onNext, onSkip }) {
 }
 
 /* ── Шаг 5: Подключение партнёра ── */
-function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite, onFinish }) {
+export function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite, onFinish }) {
   const [mode, setMode] = useState('invite')  // 'invite' | 'enter'
   const [code, setCode] = useState('')
   const [qrUrl, setQrUrl] = useState(null)
   const [foundPartner, setFoundPartner] = useState(null)
+  const foundAvatar = useAvatar(foundPartner?.avatar_url)
   const [searching, setSearching] = useState(false)
+  const searchVersion = useRef(0)
   const [connecting, setConnecting] = useState(false)
   const [error, setError] = useState(null)
   const [copied, setCopied] = useState(false)
-  const [autoPhase, setAutoPhase] = useState(pendingInvite ? 'connecting' : null)
-  const [autoRetry, setAutoRetry] = useState(0)
+  const [autoPhase, setAutoPhase] = useState(pendingInvite ? 'review' : null)
   const [autoResult, setAutoResult] = useState(null)   // RPC return payload
   const [dateChoice, setDateChoice] = useState(null)    // date the invited user picked
   const [editingDate, setEditingDate] = useState(false)
   const [savingDate, setSavingDate] = useState(false)
 
-  // Auto-connect when arriving via invite link — awaited, not fire-and-forget
-  useEffect(() => {
-    if (!pendingInvite) return
-    let cancelled = false
+  async function acceptLink() {
+    if (autoPhase === 'connecting') return
     setAutoPhase('connecting')
-    ;(async () => {
-      const { data, error: rpcErr } = await supabase
-        .rpc('connect_partner_by_invite', { p_invite_code: pendingInvite.trim().toLowerCase() })
-      if (cancelled) return
-      if (!rpcErr && !data?.error) {
-        localStorage.removeItem('pendingInvite')
-        setAutoResult(data)
-        setDateChoice(data?.couple_start_date || null)
-        setAutoPhase('success')
-      } else {
-        setAutoPhase('error')
-      }
-    })()
-    return () => { cancelled = true }
-  }, [pendingInvite, autoRetry])
-
-  async function confirmDate() {
-    if (!dateChoice) { onFinish(); return }
-    setSavingDate(true)
-    await supabase.rpc('set_couple_start_date', { p_date: dateChoice }).catch(() => {})
-    setSavingDate(false)
-    onFinish()
+    try {
+      const { data, error } = await supabase.rpc('connect_partner_by_invite', { p_invite_code: pendingInvite })
+      if (error || data?.error || !data) throw new Error('Invite unavailable')
+      sessionStorage.removeItem('love.invite')
+      setAutoResult(data)
+      setDateChoice(data.couple_start_date || null)
+      setAutoPhase('success')
+    } catch { setAutoPhase('error') }
   }
 
-  const inviteLink = `${window.location.origin}/?invite=${inviteCode}`
+  async function confirmDate() {
+    if (!dateChoice) return onFinish()
+    if (savingDate) return
+    setSavingDate(true)
+    try {
+      const {error} = await supabase.rpc('set_couple_start_date', { p_date: dateChoice })
+      if (error) throw error
+      onFinish()
+    } catch { setError('Не удалось сохранить дату. Повторите попытку.') }
+    finally { setSavingDate(false) }
+  }
+
+  const inviteLink = inviteCode ? `${window.location.origin}/?invite=${inviteCode}` : ''
 
   useEffect(() => {
     if (!inviteCode) return
@@ -321,21 +310,23 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
 
   async function searchPartner() {
     if (code.trim().length < 4) return
+    const request = ++searchVersion.current
     setSearching(true); setError(null); setFoundPartner(null)
     const { data, error: err } = await supabase
       .rpc('find_profile_by_invite_code', { code: code.trim().toLowerCase() })
+    if (request !== searchVersion.current) return
     const found = Array.isArray(data) ? data[0] : null
     if (err || !found) setError('Профиль не найден. Проверь код.')
     else if (found.id === session.user.id) setError('Это твой собственный код.')
-    else setFoundPartner(found)
+    else setFoundPartner({...found, verifiedCode:code.trim().toLowerCase()})
     setSearching(false)
   }
 
   async function connectPartner() {
-    if (!foundPartner) return
+    if (connecting || !foundPartner || foundPartner.verifiedCode !== code.trim().toLowerCase()) return
     setConnecting(true)
     const { data, error: rpcErr } = await supabase
-      .rpc('connect_partner_by_invite', { p_invite_code: code.trim() })
+      .rpc('connect_partner_by_invite', { p_invite_code: foundPartner.verifiedCode })
 
     if (rpcErr || data?.error) {
       setError(data?.error ?? 'Ошибка подключения. Попробуй снова.')
@@ -343,6 +334,16 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
       return
     }
     onFinish()
+  }
+
+  if (pendingInvite && autoPhase === 'review') {
+    return <div>
+      <h2>Приглашение в пару</h2>
+      <p>Проверьте код с партнёром. После подключения появится доступ к общим фотографиям, планам и календарю.</p>
+      <p style={{overflowWrap:'anywhere'}}><strong>{pendingInvite}</strong></p>
+      <NextBtn onClick={acceptLink} label="Принять приглашение" />
+      <button className="auth-link" onClick={onFinish}>Отклонить</button>
+    </div>
   }
 
   if (pendingInvite && autoPhase === 'connecting') {
@@ -419,6 +420,7 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
                 </button>
               </div>
             )}
+            {error && <p role="alert">{error}</p>}
             <NextBtn onClick={confirmDate} label="Подтвердить и открыть →" loading={savingDate} />
           </div>
         ) : (
@@ -442,7 +444,7 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
           Возможно, приглашение уже использовано или истекло
         </p>
         <button
-          onClick={() => setAutoRetry(k => k + 1)}
+          onClick={acceptLink}
           style={{
             width: '100%', padding: '13px', border: 'none', borderRadius: 16,
             background: 'var(--gradient)',
@@ -559,7 +561,7 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
               type="text"
               placeholder="Введи 8-значный код партнёра"
               value={code}
-              onChange={e => { setCode(e.target.value.toLowerCase()); setFoundPartner(null); setError(null) }}
+              disabled={connecting} onChange={e => { searchVersion.current++; setSearching(false); setCode(e.target.value.toLowerCase()); setFoundPartner(null); setError(null) }}
               onKeyDown={e => e.key === 'Enter' && searchPartner()}
               maxLength={8}
               style={{
@@ -599,8 +601,8 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
                   background: 'var(--surface-2)',
                   flexShrink: 0,
                 }}>
-                  {foundPartner.avatar_url
-                    ? <img src={foundPartner.avatar_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  {foundAvatar
+                    ? <img src={foundAvatar} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                     : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                         <svg viewBox="0 0 40 40" width="24" height="24" fill="none">
                           <circle cx="20" cy="16" r="7" fill="#eeeef1" opacity="0.6"/>
@@ -631,7 +633,7 @@ function StepPartner({ session, inviteCode, partnerAlreadyLinked, pendingInvite,
 }
 
 /* ── Главный компонент онбординга ── */
-export default function Onboarding({ session, onComplete, onSignOut }) {
+export default function Onboarding({ session, onComplete, onSignOut, pendingInvite }) {
   const [step, setStep] = useState(1)
   const [profileData, setProfileData] = useState({ name: '', avatar_url: null })
   const [birthday, setBirthday] = useState('')
@@ -639,7 +641,7 @@ export default function Onboarding({ session, onComplete, onSignOut }) {
   const [inviteCode, setInviteCode] = useState(null)
   const [partnerLinked, setPartnerLinked] = useState(false)
   const [_saving, setSaving] = useState(false)
-  const [pendingInvite] = useState(() => localStorage.getItem('pendingInvite'))
+  const [saveError, setSaveError] = useState('')
 
   function prevStep() {
     if (!_saving) setStep(s => s === 5 && pendingInvite ? 3 : Math.max(1,s-1))
@@ -664,7 +666,7 @@ export default function Onboarding({ session, onComplete, onSignOut }) {
         } else {
           // Резервная генерация (обычно код уже создан триггером БД).
           // Нижний регистр обязателен — все RPC ищут код через lower().
-          const code = Math.random().toString(36).slice(2, 10).toLowerCase()
+          const code = crypto.randomUUID().slice(0,8)
           const { error } = await supabase
             .from('profiles')
             .update({ invite_code: code })
@@ -675,55 +677,26 @@ export default function Onboarding({ session, onComplete, onSignOut }) {
     })
   }, [session.user.id])
 
-  // upsert используется везде — на случай если строки профиля ещё нет (новый OAuth-пользователь)
-  async function saveStep2() {
+  async function save(fields, next) {
+    if (_saving) return
     setSaving(true)
-    const { error } = await supabase.from('profiles').upsert(
-      { id: session.user.id, name: profileData.name.trim(), avatar_url: profileData.avatar_url },
-      { onConflict: 'id' }
-    )
-    if (error) {
-      // Fallback: попробуем без avatar_url если колонка не та
-      await supabase.from('profiles').upsert(
-        { id: session.user.id, name: profileData.name.trim() },
-        { onConflict: 'id' }
-      )
-    }
-    setSaving(false)
-    setStep(3)
+    setSaveError('')
+    try {
+      const {error} = await supabase.from('profiles').upsert({id:session.user.id,...fields}, {onConflict:'id'})
+      if (error) throw error
+      if (next) setStep(next)
+      else {
+        localStorage.setItem('ob_done_' + session.user.id, '1')
+        onComplete()
+      }
+    } catch {
+      setSaveError('Не удалось сохранить. Проверьте соединение и попробуйте ещё раз.')
+    } finally { setSaving(false) }
   }
-
-  async function saveStep3() {
-    setSaving(true)
-    await supabase.from('profiles').upsert(
-      { id: session.user.id, birthday },
-      { onConflict: 'id' }
-    ).catch(() => {})
-    setSaving(false)
-    // Invited users skip Step 4 — the inviter's proposed date is confirmed in Step 5
-    setStep(pendingInvite ? 5 : 4)
-  }
-
-  async function saveStep4() {
-    setSaving(true)
-    await supabase.from('profiles').upsert(
-      { id: session.user.id, couple_start_date: coupleStart || null },
-      { onConflict: 'id' }
-    ).catch(() => {})
-    setSaving(false)
-    setStep(5)
-  }
-
-  function finish() {
-    localStorage.setItem(`ob_done_${session.user.id}`, '1')
-    onComplete()
-    supabase.from('profiles').upsert(
-      { id: session.user.id, onboarding_done: true },
-      { onConflict: 'id' }
-    ).then(({ error }) => {
-      if (error) console.warn('onboarding save error:', error.code, error.message)
-    })
-  }
+  const saveStep2 = () => save({name:profileData.name.trim(), avatar_url:profileData.avatar_url},3)
+  const saveStep3 = () => save({birthday},pendingInvite ? 5 : 4)
+  const saveStep4 = () => save({couple_start_date:coupleStart || null},5)
+  const finish = () => save({onboarding_done:true})
 
   return (
     <div className="intro">
@@ -755,13 +728,14 @@ export default function Onboarding({ session, onComplete, onSignOut }) {
         </div>
       )}
 
-      <div key={step} className="ob-step" style={{ flex: 1 }}>
+      {saveError && <p role="alert">{saveError}</p>}
+      <div key={step} inert={_saving ? '' : undefined} aria-busy={_saving} className="ob-step" style={{ flex: 1 }}>
         {step === 1 && (
           <StepWelcome onNext={() => setStep(2)} onSignOut={onSignOut} />
         )}
 
         {step === 2 && (
-          <StepProfile
+          <StepProfile uid={session.user.id}
             value={profileData}
             onChange={setProfileData}
             onNext={saveStep2}
@@ -791,7 +765,7 @@ export default function Onboarding({ session, onComplete, onSignOut }) {
             session={session}
             inviteCode={inviteCode}
             partnerAlreadyLinked={partnerLinked}
-            pendingInvite={pendingInvite}
+            pendingInvite={partnerLinked ? null : pendingInvite}
             onFinish={finish}
           />
         )}

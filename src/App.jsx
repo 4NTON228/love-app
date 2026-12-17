@@ -5,9 +5,9 @@ import Brand from './components/Brand'
 import { sectionFor, sections } from './lib/sections'
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react'
 import { supabase } from './lib/supabase'
-import { subscribeToPush } from './lib/push'
-import Auth from './components/Auth'
-import Onboarding from './components/Onboarding'
+import { restorePush, disconnectPush } from './lib/push'
+import Auth, { ResetPassword } from './components/Auth'
+import Onboarding, { StepPartner } from './components/Onboarding'
 import Home from './components/Home'
 import Navigation from './components/Navigation'
 
@@ -44,79 +44,93 @@ export default function App() {
 
   const [profile, setProfile] = useState(null)
   const [profileError, setProfileError] = useState(false)
-  // Сохраняем invite-код из URL до авторизации
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
-    const inviteCode = params.get('invite')
-    if (inviteCode) {
-      localStorage.setItem('pendingInvite', inviteCode)
-      // Убираем из URL чтобы не мешало
-      window.history.replaceState({}, '', window.location.pathname)
-    }
+  const [reset, setReset] = useState(false)
+  const [invitation, setInvitation] = useState(() => {
+    const code = new URLSearchParams(location.search).get('invite') ?? sessionStorage.getItem('love.invite')
+    return /^[a-z0-9-]{4,64}$/i.test(code || '') ? code.toLowerCase() : null
+  })
+  const discardInvite = useCallback(() => {
+    sessionStorage.removeItem('love.invite')
+    setInvitation(null)
   }, [])
+  useEffect(() => {
+    localStorage.removeItem('pendingInvite')
+    if (invitation) sessionStorage.setItem('love.invite', invitation)
+    const url = new URL(location.href)
+    if (url.searchParams.has('invite')) {
+      url.searchParams.delete('invite')
+      history.replaceState(history.state, '', url)
+    }
+  }, [invitation])
+
+  // Only INITIAL_SESSION and subsequent auth events drive the session. A slow
+  // request for a previous account must never replace the active profile.
+  const owner = useRef(null)
+  const generation = useRef(0)
+  const loadProfile = useCallback(async userId => {
+    if (!userId || owner.current !== userId) return
+    const id = ++generation.current
+    setProfileLoading(true)
+    try {
+      const { data, error } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle()
+      if (id !== generation.current) return
+      if (error || (data && data.id !== userId)) throw new Error('Profile unavailable')
+      setProfileError(false)
+      setProfile(data)
+      if (data?.partner_id) discardInvite()
+      restorePush(userId).catch(() => {})
+    } catch {
+      if (id === generation.current) setProfileError(true)
+    } finally {
+      if (id === generation.current) setProfileLoading(false)
+    }
+  }, [discardInvite])
 
   useEffect(() => {
-    supabase.auth.getSession().then(async ({ data: { session } }) => {
-      setSession(session)
-      if (session) await loadProfile(session.user.id)
-      setLoading(false)
-    })
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session)
-      if (session) {
-        setProfileLoading(true)
-        loadProfile(session.user.id).finally(() => setProfileLoading(false))
-      } else {
+    const version = generation
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, next) => {
+      const userId = next?.user?.id
+      const changed = userId !== owner.current
+      if (changed) {
+        generation.current++
+        if (owner.current) {
+          disconnectPush()
+          discardInvite()
+          setTabOptions({})
+          trail.current = ['home']
+          changeTab('home')
+        }
+        owner.current = userId
         setProfile(null)
+        setProfileError(false)
+        setProfileLoading(!!userId)
+        setReset(false)
       }
+      if (event === 'PASSWORD_RECOVERY' && userId) {
+        discardInvite()
+        setReset(true)
+      }
+      setSession(next)
+      setLoading(false)
+      // Let the auth callback finish before starting another Supabase request.
+      if (userId && (changed || event !== 'TOKEN_REFRESHED')) setTimeout(() => loadProfile(userId), 0)
     })
-
-    // Переключаем на чат по сообщению от service worker (тап по уведомлению)
     function onSwMessage(e) {
-      if (e.data?.type === 'OPEN_CHAT') setActiveTab('chat')
+      if (e.data?.type === 'OPEN_CHAT' && e.source === navigator.serviceWorker.controller) setActiveTab('chat')
     }
     navigator.serviceWorker?.addEventListener('message', onSwMessage)
-
     return () => {
+      version.current++
       subscription.unsubscribe()
       navigator.serviceWorker?.removeEventListener('message', onSwMessage)
     }
-  }, [setActiveTab])
-
-  async function loadProfile(userId) {
-    const { data, error } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle()
-    setProfileError(Boolean(error))
-    if (error) return
-    setProfile(data)
-
-    // Принимаем pending invite для уже прошедших онбординг пользователей.
-    // Для новых пользователей это handled в StepPartner во время онбординга.
-    const pendingInvite = localStorage.getItem('pendingInvite')
-    if (pendingInvite && data && !data.partner_id) {
-      try {
-        const { data: rpcResult, error: rpcErr } = await supabase
-          .rpc('connect_partner_by_invite', { p_invite_code: pendingInvite.trim().toLowerCase() })
-        if (!rpcErr && !rpcResult?.error) {
-          localStorage.removeItem('pendingInvite')
-          const { data: updated } = await supabase.from('profiles').select('*').eq('id', userId).single()
-          setProfile(updated)
-        } else {
-          console.warn('Pending invite connect failed:', rpcErr?.message ?? rpcResult?.error)
-        }
-      } catch (e) {
-        console.warn('Pending invite exception:', e)
-      }
-    }
-
-    if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && localStorage.getItem('love.push.' + userId) !== 'off') {
-      subscribeToPush(userId)
-    }
-  }
+  }, [setActiveTab, loadProfile, discardInvite])
 
   const reloadProfile = useCallback(() => {
     if (session?.user?.id) loadProfile(session.user.id)
-  }, [session?.user?.id])
+  }, [session?.user?.id, loadProfile])
+
+  if (reset && session) return <ResetPassword onDone={() => setReset(false)} />
 
   if (loading || (profileLoading && profile?.id !== session?.user?.id)) {
     return <div className="launch" role="status"><Brand/></div>
@@ -149,10 +163,19 @@ export default function App() {
     return (
       <Onboarding
         session={session}
-        onComplete={reloadProfile}
+        key={session.user.id}
+        pendingInvite={invitation}
+        onComplete={() => { discardInvite(); reloadProfile() }}
         onSignOut={() => supabase.auth.signOut()}
       />
     )
+  }
+
+  if (invitation && !profile?.partner_id) {
+    return <div className="intro">
+      <StepPartner key={session.user.id} session={session} pendingInvite={invitation}
+        onFinish={() => { discardInvite(); reloadProfile() }} />
+    </div>
   }
 
   const renderTab = () => {

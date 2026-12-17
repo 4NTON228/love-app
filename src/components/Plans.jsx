@@ -1,4 +1,5 @@
-import { HugNotice } from './Pair'
+import { pairRows } from '../lib/pairRows'
+import { HugNotice, usePair } from './Pair'
 import { ideaDecks } from '../lib/dateIdeas'
 import { useBackLayer } from '../hooks/useBack'
 import { useState, useEffect, useRef, useCallback } from 'react'
@@ -69,8 +70,9 @@ function Ideas({ plans, choose }) {
 export default function Plans({ session, profile, initialIdeas }) {
   const uid = session.user.id
   const pid = profile?.partner_id
-  const [plans, setPlans] = useState([])
-  const [loading, setLoading] = useState(true)
+  const {snapshots} = usePair()
+  const [plans, setPlans] = useState(() => snapshots.read('plans') || [])
+  const [loading, setLoading] = useState(() => !snapshots.read('plans'))
   const [loadError, setLoadError] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(null)
@@ -82,22 +84,23 @@ export default function Plans({ session, profile, initialIdeas }) {
   const generation = useRef(0)
   const channel = useRef(null)
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
     if (document.hidden) return
     const request = ++generation.current
-    const { data, error } = await supabase.from('plans').select('*')
-      .in('user_id', [uid, pid].filter(Boolean)).order('created_at', { ascending: false })
-    if (request !== generation.current) return
-    setLoading(false)
-    setLoadError(!!error)
-    if (!error) setPlans(data)
-  }, [uid, pid])
+    try {
+      const data = await pairRows(snapshots,'plans',uid,pid,force === true)
+      if (request !== generation.current || !data) return
+      setLoadError(false)
+      setPlans(data)
+    } catch { if (request === generation.current) setLoadError(true) }
+    finally { if (request === generation.current) setLoading(false) }
+  }, [uid, pid, snapshots])
 
   useEffect(() => {
     const cancelRequests = () => { generation.current++ }
     load()
     const ch = supabase.channel('plans:' + [uid, pid].sort().join(':'))
-      .on('broadcast', { event: 'changed' }, load).subscribe()
+      .on('broadcast', { event: 'changed' }, () => { snapshots.forget('pending'); load(true) }).subscribe()
     channel.current = ch
     const timer = setInterval(load, 15000)
     window.addEventListener('focus', load)
@@ -111,7 +114,7 @@ export default function Plans({ session, profile, initialIdeas }) {
       document.removeEventListener('visibilitychange', load)
       supabase.removeChannel(ch)
     }
-  }, [load, uid, pid])
+  }, [load, uid, pid, snapshots])
 
   function open(mode, plan) {
     setError('')
@@ -137,7 +140,8 @@ export default function Plans({ session, profile, initialIdeas }) {
         // Lost acknowledgment after a successful insert. Keep any revised draft.
         const { data: saved } = await supabase.from('plans').select('*').eq('id', createId.current).eq('user_id',uid).single()
         if (saved) {
-          load()
+          snapshots.forget('pending')
+          load(true)
           if (saved.title === fields.title && saved.category === fields.category) {
             setFilter('all')
             setDone(!!saved.completed)
@@ -152,6 +156,7 @@ export default function Plans({ session, profile, initialIdeas }) {
       const row = Array.isArray(result.data) ? result.data[0] : result.data
       if (result.error || !row?.id) throw new Error()
       generation.current++
+      snapshots.forget('plans','pending')
       setPlans(prev => mode === 'remove' ? prev.filter(p => p.id !== row.id)
         : prev.some(p => p.id === row.id) ? prev.map(p => p.id === row.id ? row : p) : [row, ...prev])
       setSheet(null)
@@ -164,10 +169,10 @@ export default function Plans({ session, profile, initialIdeas }) {
         sendPushNotification(profile?.name || 'Партнёр', 'Новый совместный план', pid, uid).catch(() => {})
       }
       channel.current?.send({ type: 'broadcast', event: 'changed', payload: {} })
-      load()
+      load(true)
     } catch {
       setError('Изменения не подтверждены. Проверьте соединение и повторите.')
-      load()
+      load(true)
     } finally { setBusy(null) }
   }
 

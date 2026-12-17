@@ -69,12 +69,14 @@ export function useCrypto(session, profile) {
     try {
       const registered = await readKey(uid)
       if (run.current !== id) return
-      let pair = getIdentity(uid, registered)
+      let pair = await getIdentity(uid, registered)
+      if (run.current !== id) return
       if (!registered) {
         if (!pair) {
           pair = await generateIdentityKeys()
           if (run.current !== id) return
-          saveIdentityKeys(uid, pair)
+          await saveIdentityKeys(uid, pair)
+          if (run.current !== id) return
         }
         // First device wins. Never rotate another device's key silently.
         const { error } = await supabase.from('profiles')

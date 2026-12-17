@@ -298,7 +298,7 @@ export default function Settings({ session, profile, onProfileUpdate }) {
       if (error) throw error
       // Очищаем localStorage
       await disconnectPush()
-      forgetIdentity(session.user.id)
+      await forgetIdentity(session.user.id)
       localStorage.removeItem(preference)
       for (const k of Object.keys(localStorage)) {
         if (k.startsWith('love.saved.' + session.user.id + '.')) localStorage.removeItem(k)
@@ -450,14 +450,14 @@ function ChatBackup({ uid, pid }) {
         window.dispatchEvent(new Event('love:keys'))
         setNote('Ключ восстановлен. Откройте чат.')
       } else if (action === 'reset') {
-        const pair = getIdentity(uid, registered)
+        const pair = await getIdentity(uid, registered)
         if (pair && fingerprint(pair.publicKeyJwk) === fingerprint(registered)) return setNote('Ключ есть на этом устройстве. Сохраните его копию.')
         if (!confirm('Создать новый ключ? Прежние сообщения на этом устройстве останутся недоступны. На других устройствах понадобится копия нового ключа.')) return
         const next = await generateIdentityKeys()
+        await saveIdentityKeys(uid, next)
         const { error: updateError } = await supabase.from('profiles').update({ public_key: JSON.stringify(next.publicKeyJwk) })
           .eq('id', uid).eq('public_key', data.public_key).select('id').single()
         if (updateError) throw updateError
-        saveIdentityKeys(uid, next)
         window.dispatchEvent(new Event('love:keys'))
         setNote('Создан новый ключ. Сохраните его копию.')
       } else {

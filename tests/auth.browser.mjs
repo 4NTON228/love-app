@@ -34,6 +34,7 @@ try {
   await page.route('**/*',async route=>{
     const req=route.request(), url=new URL(req.url()), method=req.method()
     if(url.origin===origin){
+      if(url.pathname==='/api/password-range')return route.fulfill({body:'A'.repeat(35)+':0'})
       const asset=assets.get(url.pathname==='/'?'/index.html':url.pathname)
       if(!asset)return route.abort()
       const type=asset.type==='chunk'?'text/javascript':asset.fileName.endsWith('.css')?'text/css':'text/html'

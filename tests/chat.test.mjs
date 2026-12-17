@@ -14,6 +14,24 @@ Object.defineProperty(globalThis, 'localStorage', { value: {
   setItem: (key, value) => items.set(key, value),
   removeItem: key => items.delete(key),
 } })
+// Emulate structured cloning and transaction completion with real Web Crypto.
+const keys = new Map()
+globalThis.indexedDB = {open(){
+  const req = {result:{close(){},transaction(){
+    const tx = {objectStore:()=>({
+      get(uid){
+        const read = {result:structuredClone(keys.get(uid))}
+        queueMicrotask(()=>{read.onsuccess();tx.oncomplete()})
+        return read
+      },
+      add(key,uid){keys.set(uid,structuredClone(key))},
+      delete(uid){keys.delete(uid);queueMicrotask(()=>tx.oncomplete())}
+    })}
+    return tx
+  }}}
+  queueMicrotask(()=>req.onsuccess())
+  return req
+}}
 const a = await generateIdentityKeys()
 const b = await generateIdentityKeys()
 const sender = await deriveRoomKeyFromJwks(a.privateKeyJwk, b.publicKeyJwk)
@@ -41,19 +59,19 @@ test('An attachment opens with the correct shared key only', async () => {
 
 test('Password backup restores history on a new device, rejects wrong account and password', async () => {
   const old = await messageFields('Люблю тебя', sender)
-  saveIdentityKeys('alice', a)
+  await saveIdentityKeys('alice', a)
   const password = 'example-long-passphrase'
   const backup = await exportBackup('alice','bob',a.publicKeyJwk,password)
   assert.ok(!backup.includes(a.privateKeyJwk.d))
-  forgetIdentity('alice')
+  await forgetIdentity('alice')
   await assert.rejects(restoreBackup('bob', b.publicKeyJwk, password, backup))
   await assert.rejects(restoreBackup('alice', a.publicKeyJwk, 'incorrect', backup))
-  assert.equal(getIdentity('alice', a.publicKeyJwk), null)
+  assert.equal(await getIdentity('alice', a.publicKeyJwk), null)
   await restoreBackup('alice', a.publicKeyJwk, password, backup)
-  const restored = getIdentity('alice', a.publicKeyJwk)
+  const restored = await getIdentity('alice', a.publicKeyJwk)
   const key = await deriveRoomKeyFromJwks(restored.privateKeyJwk, b.publicKeyJwk)
   assert.equal((await safeDecryptWithKeys(old.ciphertext, [key])).text, 'Люблю тебя')
-  assert.equal(getIdentity('bob', b.publicKeyJwk), null)
+  assert.equal(await getIdentity('bob', b.publicKeyJwk), null)
 })
 
 test('Warmth ignores missing messages, counts Russian words and handles newest-first rows', async () => {
@@ -68,4 +86,27 @@ test('Warmth ignores missing messages, counts Russian words and handles newest-f
   assert.equal(result.details.weRatio, .75)
   assert.equal(result.details.avgRT, 60)
   assert.equal(calcWarmth([{text:null},{text:null},{text:null}]), null)
+})
+
+test('Legacy keys migrate only after verified encrypted storage and remain account-bound',async()=>{
+  items.set('love.identity.v2.legacy',JSON.stringify(a))
+  const db = globalThis.indexedDB
+  try {
+    globalThis.indexedDB = undefined
+    assert.deepEqual(await getIdentity('legacy',a.publicKeyJwk),a)
+    assert.ok(items.has('love.identity.v2.legacy'))
+    await assert.rejects(saveIdentityKeys('unavailable',b))
+    assert.ok(!items.has('love.identity.v2.unavailable'))
+  } finally { globalThis.indexedDB = db }
+  assert.deepEqual(await getIdentity('legacy',a.publicKeyJwk),a)
+  assert.ok(!items.has('love.identity.v2.legacy'))
+  const sealed = items.get('love.identity.v3.legacy')
+  assert.ok(!sealed.includes(a.privateKeyJwk.d))
+  await assert.rejects(crypto.subtle.exportKey('raw',keys.get('legacy')))
+  assert.deepEqual(await getIdentity('legacy',a.publicKeyJwk),a)
+  await saveIdentityKeys('second',b)
+  items.set('love.identity.v3.second',sealed)
+  await assert.rejects(getIdentity('second',b.publicKeyJwk))
+  await forgetIdentity('legacy')
+  assert.ok(!keys.has('legacy'))
 })

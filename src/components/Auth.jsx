@@ -1,3 +1,4 @@
+import { passwordWarning } from '../lib/passwordCheck'
 import { useBackLayer } from '../hooks/useBack'
 import { useState } from 'react'
 import { supabase } from '../lib/supabase'
@@ -33,6 +34,8 @@ export default function Auth() {
     if (password !== confirm) { setError('Пароли не совпадают'); return }
     if (password.length < 10) { setError('Пароль должен быть не менее 10 символов'); return }
     setLoading(true)
+    const warning = await passwordWarning(password)
+    if (warning) { setLoading(false); setError(warning); return }
     const { error } = await supabase.auth.signUp({
       email, password,
       options: { emailRedirectTo: window.location.origin }
@@ -195,6 +198,8 @@ export function ResetPassword({onDone}) {
     if (password.length < 10) return setError('Нужно не менее 10 символов')
     setSaving(true)
     try {
+      const warning = await passwordWarning(password)
+      if (warning) return setError(warning)
       const {error} = await supabase.auth.updateUser({password})
       if (error) throw error
       history.replaceState(history.state, '', location.pathname)

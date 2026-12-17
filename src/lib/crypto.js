@@ -1,3 +1,4 @@
+import { deviceKey } from './deviceKey.js'
 /**
  * E2EE crypto module — uses only Web Crypto API (SubtleCrypto).
  * No custom primitives. No third-party libraries.
@@ -9,9 +10,7 @@
  *   File:       random AES-GCM-256 key per file, file key wrapped with room key
  *
  * Private key storage:
- *   Phase 1 scaffold: stored as JWK in localStorage under PRIV_KEY_KEY.
- *   TODO Phase 2: wrap private key with PBKDF2-derived key (require PIN/passphrase)
- *   and store wrapped blob — so even if localStorage is read the key is useless.
+ *   AES-GCM envelope with a non-exportable key in IndexedDB.
  *
  * Payload envelope (JSON, base64-encoded fields):
  *   { v: 1, alg: "AESGCM256", iv: "<b64>", ct: "<b64>" }
@@ -67,31 +66,64 @@ const identityId = uid => 'love.identity.v2.' + uid
 export const historyId = (uid, pid) => 'love.history.v2.' + uid + '.' + pid
 export const fingerprint = jwk => jwk?.x && jwk?.y ? jwk.x + '.' + jwk.y : null
 
-export function saveIdentityKeys(uid, pair) {
+const sealedId = uid => 'love.identity.v3.' + uid
+
+export async function saveIdentityKeys(uid, pair) {
   if (!uid || !pair.privateKeyJwk?.d || !fingerprint(pair.publicKeyJwk) ||
       fingerprint(pair.publicKeyJwk) !== fingerprint(pair.privateKeyJwk)) throw new Error('Invalid identity')
-  localStorage.setItem(identityId(uid), JSON.stringify(pair))
+  await importPrivateKey(pair.privateKeyJwk)
+  const key = await deviceKey(uid,'create')
+  const payload = JSON.stringify({uid,pair})
+  const sealed = await encryptMessage(payload,key)
+  // Verify a fresh structured clone before retiring the legacy plaintext.
+  if (await decryptMessage(sealed,await deviceKey(uid)) !== payload) throw new Error('Key storage failed')
+  localStorage.setItem(sealedId(uid),sealed)
+  localStorage.removeItem(identityId(uid))
+  const old = localStorage.getItem(PUB_KEY_KEY)
+  if (old) {
+    try {
+      if (fingerprint(JSON.parse(old)) === fingerprint(pair.publicKeyJwk)) {
+        localStorage.removeItem(PRIV_KEY_KEY)
+        localStorage.removeItem(PUB_KEY_KEY)
+      }
+    } catch { /* Leave an unrelated legacy account untouched. */ }
+  }
 }
 
-export function getIdentity(uid, registered) {
+export async function getIdentity(uid, registered) {
+  const sealed = localStorage.getItem(sealedId(uid))
+  if (sealed) {
+    const key = await deviceKey(uid)
+    if (!key) return null
+    const saved = JSON.parse(await decryptMessage(sealed,key))
+    if (saved.uid !== uid) throw new Error('Identity mismatch')
+    return saved.pair
+  }
   const saved = localStorage.getItem(identityId(uid))
-  if (saved) return JSON.parse(saved)
-  if (!registered) return null
-  const publicKeyJwk = JSON.parse(localStorage.getItem(PUB_KEY_KEY) || 'null')
-  const privateKeyJwk = JSON.parse(localStorage.getItem(PRIV_KEY_KEY) || 'null')
-  if (!publicKeyJwk || fingerprint(publicKeyJwk) !== fingerprint(registered)) return null
-  const pair = { publicKeyJwk, privateKeyJwk }
-  saveIdentityKeys(uid, pair)
-  localStorage.removeItem(PRIV_KEY_KEY)
-  localStorage.removeItem(PUB_KEY_KEY)
+  let pair
+  if (saved) pair = JSON.parse(saved)
+  else {
+    if (!registered) return null
+    const publicKeyJwk = JSON.parse(localStorage.getItem(PUB_KEY_KEY) || 'null')
+    if (!publicKeyJwk || fingerprint(publicKeyJwk) !== fingerprint(registered)) return null
+    pair = {publicKeyJwk,privateKeyJwk:JSON.parse(localStorage.getItem(PRIV_KEY_KEY) || 'null')}
+  }
+  try { await saveIdentityKeys(uid,pair) }
+  catch {
+    // Preserve access to an existing identity if the browser blocks IndexedDB.
+    // Retry migration on the next launch. Never write a new plaintext identity.
+    await importPrivateKey(pair.privateKeyJwk)
+  }
   return pair
 }
 
-export function forgetIdentity(uid) {
+export async function forgetIdentity(uid) {
+  localStorage.removeItem(sealedId(uid))
   localStorage.removeItem(identityId(uid))
   for (const key of Object.keys(localStorage)) {
     if (key.startsWith(historyId(uid, ''))) localStorage.removeItem(key)
   }
+  await deviceKey(uid,'delete').catch(() => {})
 }
 
 async function backupKey(password, salt) {
@@ -101,7 +133,7 @@ async function backupKey(password, salt) {
 }
 
 export async function exportBackup(uid, pid, registered, password) {
-  const pair = getIdentity(uid, registered)
+  const pair = await getIdentity(uid, registered)
   if (!pair || !registered || fingerprint(pair.publicKeyJwk) !== fingerprint(registered)) throw new Error('missing')
   const salt = crypto.getRandomValues(new Uint8Array(16))
   const history = pid ? localStorage.getItem(historyId(uid, pid)) : null
@@ -118,7 +150,7 @@ export async function restoreBackup(uid, registered, password, file) {
   const { pair, history, pid } = backup
   if (backup.uid !== uid || fingerprint(pair.publicKeyJwk) !== fingerprint(registered)) throw new Error('mismatch')
   await importPrivateKey(pair.privateKeyJwk)
-  saveIdentityKeys(uid, pair)
+  await saveIdentityKeys(uid, pair)
   if (pid && history && !localStorage.getItem(historyId(uid, pid))) localStorage.setItem(historyId(uid, pid), history)
 }
 

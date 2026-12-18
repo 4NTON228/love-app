@@ -1,6 +1,7 @@
+import { flipCamera, circleOutput, circleSize, facing } from '../lib/camera'
 import { useImperativeHandle, useState, useRef, useEffect } from 'react'
 import { LiveWave, openMeter } from './VoiceWave'
-import { Mic, Video, Lock, Pause, Play, Trash2, Send, Square, ChevronLeft, ChevronUp } from 'lucide-react'
+import { Mic, Video, SwitchCamera, Lock, Pause, Play, Trash2, Send, Square, ChevronLeft, ChevronUp } from 'lucide-react'
 import { recordGesture } from '../lib/chatActions'
 
 // A short tap only changes mode. Never open devices speculatively on tap.
@@ -21,10 +22,14 @@ function dispose(job) {
     job.rec.onerror = null
     if (job.rec.state !== 'inactive') job.rec.stop()
   }
+  job.output?.close()
   job.stream?.getTracks().forEach(track => track.stop())
 }
 
 export default function ChatRecorder({ video, setVideo, recordApi, disabled, onMedia, onError, onActivity, onBusy }) {
+  const [side,setSide]=useState('user')
+  const [switching,setSwitching]=useState(false)
+  const [cameraError,setCameraError]=useState(false)
   const [blocked,setBlocked] = useState(false)
   const [hint, setHint] = useState(false)
   const [phase, setPhase] = useState('idle')
@@ -137,42 +142,91 @@ export default function ChatRecorder({ video, setVideo, recordApi, disabled, onM
     }
   }
 
+  function watch(job,track) {
+    track.addEventListener('ended', () => {
+      if (job !== active.current || job.ending || !job.stream.getTracks().includes(track)) return
+      if (track.kind==='video' && job.flipping) return
+      clear(job)
+      onError('Запись прервалась. Проверьте доступ к микрофону и камере.')
+    }, { once:true })
+  }
+
+  async function flip() {
+    const job=active.current
+    if (!job || job.ending || job.flipping || job.rec?.state!=='recording') return
+    const track=job.stream.getVideoTracks()[0]
+    const live=()=>active.current===job && !job.ending
+    job.flipping=true
+    setSwitching(true)
+    setCameraError(false)
+    try {
+      const result=await flipCamera({track,side,size:circleSize,live,replace:job.output && (next=>{
+        watch(job,next)
+        job.stream=new MediaStream([...job.stream.getAudioTracks(),next])
+        const el=preview.current
+        if (el) {
+          el.srcObject=job.stream
+          playPreview(el)
+        }
+      })})
+      if (live()) setSide(result)
+    } catch {
+      if (live()) {
+        setCameraError(true)
+        setSide(facing(job.stream.getVideoTracks()[0]) || side)
+        if (job.stream.getVideoTracks()[0].readyState==='ended') finish(false)
+      }
+    } finally {
+      job.flipping=false
+      if (live()) setSwitching(false)
+    }
+  }
+
   async function begin(job, isVideo = video) {
     if (active.current !== job || job.pending) return
     if (document.hidden) return clear(job)
     clearTimeout(job.press)
     setBlocked(false)
     job.pending = true
+    setSwitching(false)
+    setCameraError(false)
     setPhase(job.locked ? 'locking' : 'permission')
     setHint(false)
     onError('')
     onBusy(true)
     try {
       const request = navigator.mediaDevices.getUserMedia({
-        audio:true, video:isVideo ? { facingMode:'user', width:480, height:480, frameRate:{ideal:24} } : false,
+        audio:true, video:isVideo ? { facingMode:'user', ...circleSize } : false,
       })
       job.context = openMeter()
       const stream = await request
       // A release or cancellation can arrive before the browser permission prompt closes.
       if (active.current !== job) return stream.getTracks().forEach(t => t.stop())
       job.stream = stream
-      for (const track of stream.getTracks()) {
-        track.addEventListener('ended', () => {
-          if (job !== active.current || job.ending) return
-          clear(job)
-          onError('Запись прервалась. Проверьте доступ к микрофону и камере.')
-        }, { once:true })
+      for (const track of stream.getTracks()) watch(job,track)
+      if (isVideo) {
+        setSide(facing(stream.getVideoTracks()[0]) || 'user')
+        job.output=circleOutput(stream,preview)
       }
       const types = isVideo ? ['video/mp4','video/webm'] : ['audio/mp4','audio/webm;codecs=opus','audio/webm']
       const mimeType = types.find(t => MediaRecorder.isTypeSupported(t))
       const options = mimeType ? { mimeType } : {}
       let rec
+      const input=job.output?.recording || stream
       if (isVideo) {
         try {
-          rec = new MediaRecorder(stream, { ...options, videoBitsPerSecond:800000, audioBitsPerSecond:64000 })
+          rec = new MediaRecorder(input, { ...options, videoBitsPerSecond:800000, audioBitsPerSecond:64000 })
         } catch { /* Older WebKit versions may reject encoder hints. */ }
       }
-      rec ??= new MediaRecorder(stream, options)
+      if (!rec) {
+        try { rec = new MediaRecorder(input, options) }
+        catch {
+          if (!job.output) throw new Error('Recorder unavailable')
+          job.output.close()
+          job.output=null
+          rec = new MediaRecorder(stream, options)
+        }
+      }
       job.rec = rec
       const chunks = []
       rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data) }
@@ -186,13 +240,26 @@ export default function ChatRecorder({ video, setVideo, recordApi, disabled, onM
         const type = rec.mimeType || chunks[0]?.type || mimeType
         const file = new Blob(chunks, { type })
         clear(job)
+        if (job.output && !job.output.hasFrame) return onError('Камера не передала изображение. Запишите кружок ещё раз.')
         if (!type || !file.size || duration < 350) return onError('Запись слишком короткая. Удерживайте кнопку дольше.')
         if (file.size > 48 * 1024 * 1024) return onError('Запись больше 48 МБ. Запишите сообщение покороче.')
         onMedia({ file, seconds:Math.max(1,Math.round(duration / 1000)), kind:isVideo ? 'circle' : 'voice' }, !!job.send)
       }
       job.pauseTime = 0
       job.max = isVideo ? 60000 : 600000
-      rec.start()
+      try { rec.start() }
+      catch (error) {
+        if (!job.output) throw error
+        const direct=new MediaRecorder(stream,options)
+        direct.onstop=rec.onstop
+        direct.ondataavailable=rec.ondataavailable
+        direct.onerror=rec.onerror
+        rec.onstop=rec.onerror=rec.ondataavailable=null
+        job.output.close()
+        job.output=null
+        rec=job.rec=direct
+        direct.start()
+      }
       job.started = performance.now()
       setPhase(job.locked ? 'lock' : 'hold')
       onActivity(isVideo ? 'video' : 'voice')
@@ -265,7 +332,10 @@ export default function ChatRecorder({ video, setVideo, recordApi, disabled, onM
       </div>}
       {hasVideo && <div className="rec-stage">
         <div className="rec-orbit" style={{'--angle':seconds*6+'deg'}}>
-          <video aria-label="Камера" className="rec-view" ref={preview} autoPlay muted playsInline disablePictureInPicture/>
+          <video aria-label="Камера" className="rec-view" data-rear={side==='environment' || undefined} ref={preview} autoPlay muted playsInline disablePictureInPicture/>
+          {!paused && <button className="rec-flip" aria-label="Переключить камеру" disabled={switching}
+            onClick={flip}><SwitchCamera size={23}/></button>}
+          {cameraError && <span className="rec-camera-note" role="status">Камера недоступна</span>}
           {blocked && <button className="preview-start" onClick={() => playPreview(preview.current)}>Показать камеру</button>}
         </div>
       </div>}
@@ -280,7 +350,7 @@ export default function ChatRecorder({ video, setVideo, recordApi, disabled, onM
       </>}
       {locked && <button aria-label="Удалить запись" onClick={() => clear(active.current)}><Trash2 size={20}/></button>}
       {locked && !waiting && <>
-        <button aria-label={paused ? 'Продолжить запись' : 'Приостановить запись'} onClick={togglePause}>
+        <button disabled={switching} aria-label={paused ? 'Продолжить запись' : 'Приостановить запись'} onClick={togglePause}>
           {paused ? <Play size={19}/> : <Pause size={19}/>}
         </button>
         <button aria-label="Остановить и проверить" onClick={() => finish(false)}><Square size={18}/></button>

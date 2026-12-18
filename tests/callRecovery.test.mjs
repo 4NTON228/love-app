@@ -1,3 +1,4 @@
+import { flipCamera, facing, callSize } from '../src/lib/camera.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -6,7 +7,7 @@ import { runInNewContext } from 'node:vm'
 const sessionCode = (await readFile('src/lib/calls.js','utf8'))
   .replace(/^import .*$/gm,'').replace('export function callSession','function callSession')
 
-function setup(turn=true) {
+function setup(turn=true,tracks) {
   const timers=new Map(), sent=[]
   let receive,view,listener,pc
   let stopped=0, tones=0
@@ -16,8 +17,8 @@ function setup(turn=true) {
     async send(message){sent.push(JSON.parse(message.payload.box));return 'ok'},
   }
   const state={
-    crypto,Date,performance,window:{addEventListener(){},removeEventListener(){}},
-    navigator:{mediaDevices:{getUserMedia:async()=>({getTracks:()=>[{stop(){stopped++}}]})}},
+    flipCamera, facing, callSize, crypto,Date,performance,window:{addEventListener(){},removeEventListener(){}},
+    navigator:{mediaDevices:{getUserMedia:async()=>tracks ? new state.MediaStream(tracks) : ({getTracks:()=>[{stop(){stopped++}}]})}},
     setTimeout(fn,ms){timers.set(fn,ms);return fn},clearTimeout:id=>timers.delete(id),
     setInterval(fn,ms){timers.set(fn,ms);return fn},clearInterval:id=>timers.delete(id),
     supabase:{channel:()=>channel,removeChannel(){},auth:{getSession:async()=>({data:{session:null}})}},
@@ -29,6 +30,7 @@ function setup(turn=true) {
     MediaStream:class {
       constructor(tracks){this.tracks=tracks}
       getTracks(){return this.tracks}
+      getVideoTracks(){return this.tracks.filter(t=>t.kind==='video')}
       getAudioTracks(){return this.tracks.filter(t=>t.kind==='audio')}
     },
     RTCPeerConnection:class{
@@ -42,7 +44,11 @@ function setup(turn=true) {
         this.ontrack({track})
         return track
       }
-      addTrack(){}
+      getSenders(){return this.senders || []}
+      addTrack(track){
+        this.senders ||= []
+        this.senders.push({track,async replaceTrack(next){this.track=next}})
+      }
       async createOffer(){return {type:'offer',sdp:'offer'}}
       async setLocalDescription(d){this.localDescription=d}
       close(){this.closed=true}
@@ -242,3 +248,33 @@ for (const relayed of [true,false]) {
     t.listener.leave()
   })
 }
+
+test('Flip replaces only the negotiated camera and stops it on hangup',async t=>{
+  const camera = mode=>({kind:'video',enabled:true,readyState:'live',
+    getSettings:()=>({facingMode:mode}),stop(){this.readyState='ended'}})
+  const front=camera('user'), rear=camera('environment')
+  const mic={kind:'audio',enabled:false,stop(){}}
+  const prev=Object.getOwnPropertyDescriptor(navigator,'mediaDevices')
+  t.after(()=>{if(prev)Object.defineProperty(navigator,'mediaDevices',prev);else delete navigator.mediaDevices})
+  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{async getUserMedia(opts){
+    assert.equal(opts.audio,false)
+    assert.equal(opts.video.facingMode.exact,'environment')
+    return {getVideoTracks:()=>[rear]}
+  }}})
+  const call=setup(true,[front,mic])
+  call.listener.setKey('secret')
+  call.listener.dial(true)
+  await tick()
+  await call.signal('accept')
+  const pc=call.pc
+  await call.listener.flip()
+  assert.equal(call.pc,pc)
+  assert.equal(pc.getSenders()[0].track,rear)
+  assert.equal(call.view.local.getVideoTracks()[0],rear)
+  assert.equal(call.view.local.getAudioTracks()[0],mic)
+  assert.equal(mic.enabled,false)
+  assert.equal(front.readyState,'ended')
+  assert.equal(call.view.side,'environment')
+  call.listener.leave()
+  assert.equal(rear.readyState,'ended')
+})

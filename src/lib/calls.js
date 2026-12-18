@@ -1,3 +1,4 @@
+import { flipCamera, facing, callSize } from './camera'
 import { openSound, ringback } from './callAudio'
 import { callNetwork, networkProblem } from './callNetwork'
 import { supabase } from './supabase'
@@ -17,7 +18,7 @@ export function callSession(uid,pid,recording,render) {
     if (c !== current || disposed) return
     c.phase = phase
     const {id,video,connected,local,audio,remote,route}=c
-    render({id,phase,video,connected,local,audio,remote,route})
+    render({id,phase,video,connected,local,audio,remote,route,side:c.side,switching:c.switching,cameraError:c.cameraError})
   }
   async function send(c,type,detail) {
     const message = {app:'love-call-1',id:c.id,from:uid,to:pid,device,target:c.remoteDevice,
@@ -181,7 +182,11 @@ export function callSession(uid,pid,recording,render) {
       const stream = await media
       if (current!==c) return stop(stream)
       c.local = stream
-      stream.getTracks().forEach(t=>t.onended=()=>finish(c,'Камера или микрофон отключены.'))
+      c.side = stream.getVideoTracks?.()[0]?.getSettings?.().facingMode || 'user'
+      stream.getTracks().forEach(t=>t.onended=event=>{
+        if (event?.target?.kind==='video' && c.switching) return
+        finish(c,'Камера или микрофон отключены.')
+      })
       display(c,'preparing')
       c.network = await servers
       if (current!==c) return
@@ -200,6 +205,39 @@ export function callSession(uid,pid,recording,render) {
     } catch (e) {
       finish(c,e.name==='NotAllowedError' ? 'Разрешите доступ к микрофону'+(c.video?' и камере':'')+' в настройках браузера.' :
         'Не удалось включить '+(c.video?'камеру или микрофон.':'микрофон.'))
+    }
+  }
+  async function flip() {
+    const c=current
+    const old=c?.local?.getVideoTracks()[0]
+    if (!old?.enabled || c.switching || !c.video) return
+    c.switching=true
+    c.cameraError=null
+    display(c,c.phase)
+    const live=()=>current===c && !disposed
+    try {
+      c.side=await flipCamera({track:old,side:c.side,size:callSize,live,replace:async next=>{
+        // Recovery can replace the peer connection while the camera opens.
+        let pc
+        do {
+          pc=c.pc
+          if (pc) {
+            const sender=pc.getSenders().find(s=>s.track===old)
+            if (!sender) throw new Error('No video sender')
+            await sender.replaceTrack(next)
+          }
+          if (!live()) throw new Error('Ended')
+        } while (pc!==c.pc)
+        next.onended=old.onended
+        old.onended=null
+        c.local=new MediaStream([...c.local.getAudioTracks(),next])
+      }})
+    } catch {
+      c.side=facing(c.local.getVideoTracks()[0]) || c.side
+      c.cameraError='Не удалось переключить камеру'
+    } finally {
+      c.switching=false
+      display(c,c.phase)
     }
   }
   function answer() {
@@ -304,7 +342,7 @@ export function callSession(uid,pid,recording,render) {
       current={key,id:crypto.randomUUID(),video,outbound:true,ice:[]}
       prepare(current)
     },
-    answer, leave,
+    answer, leave, flip,
     dispose() {
       disposed=true
       leave()

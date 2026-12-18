@@ -3,9 +3,7 @@
 .call-screen small { font-size:14px; opacity:.86 }
 .call-screen h2 { font-size:30px; letter-spacing:-.04em; font-weight:550; margin:6px auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .call-screen p { font-variant-numeric:tabular-nums }
-.call-screen .peer-view { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; z-index:-2 }
 .call-screen:before { content:""; position:absolute; inset:0; background:linear-gradient(#1b1024a8,transparent 35% 64%,#170d1ce6); z-index:-1 }
-.call-screen .self-view { position:absolute; bottom:calc(var(--safe-bottom) + 146px); right:18px; width:min(27vw,140px); aspect-ratio:3/4; transform:scaleX(-1); object-fit:cover; border-radius:20px; box-shadow:0 0 0 1px #fff4,0 6px 25px #0004 }
 .caller { position:relative; --diameter:min(38vw,30vh,170px); width:var(--diameter); height:var(--diameter); overflow:hidden; min-height:0; border-radius:50%; align-self:center; font-size:54px; display:grid; place-items:center; color:var(--plum); background:var(--satin); box-shadow:0 0 0 17px #ffffff0f,0 0 0 38px #ffffff06 }
 .caller img { position:absolute; inset:0; display:block; width:100%; height:100%; object-fit:cover; border-radius:inherit }
 .call-screen footer { grid-row:3; display:flex; gap:clamp(22px,9vw,66px) }
@@ -22,3 +20,25 @@
 
 .call-screen .allow-play.picture { top:55% }
 .call-screen .allow-play { z-index:2 }
+.call-full { position:absolute; inset:0; z-index:-2 }
+.call-frame { position:absolute; inset:0 }
+.call-picture { width:100%; height:100%; display:block; object-fit:cover; pointer-events:none }
+.mirrored .call-picture { transform:scaleX(-1) }
+.call-float { position:absolute; inset:calc(var(--safe-top) + 14px) max(14px,env(safe-area-inset-right)) calc(var(--safe-bottom) + 135px) max(14px,env(safe-area-inset-left)); z-index:1; pointer-events:none }
+.call-float .call-frame { inset:auto; width:min(28vw,140px,34dvh); height:auto; aspect-ratio:3/4; max-height:100%; border-radius:19px; overflow:hidden; background:#221822; box-shadow:0 0 0 1px #fff5,0 6px 25px #0005; pointer-events:auto }
+.call-float .call-picture { position:absolute; inset:0 }
+.call-screen .call-drag { position:absolute; inset:0; width:100%; height:100%; background:transparent; border-radius:inherit; backdrop-filter:none; box-shadow:none; touch-action:none; user-select:none; -webkit-touch-callout:none; cursor:grab }
+.call-screen .call-drag:active { cursor:grabbing }
+.call-screen footer:has(button:nth-child(4)) { gap:clamp(8px,4vw,36px) }
+.call-screen footer button { width:min(17vw,62px); height:min(17vw,62px) }
+.call-screen footer button:disabled { opacity:.55 }
+.call-screen .camera-note { position:absolute; bottom:calc(var(--safe-bottom) + 123px); background:#211623ee; padding:6px 12px; border-radius:16px; font-size:13px; z-index:3 }
+.call-screen:before { pointer-events:none }
+.call-frame .allow-play.picture { left:50%; transform:translateX(-50%); top:50%; white-space:nowrap; pointer-events:auto }
+.call-float .allow-play.picture { font-size:0; gap:0; padding:0 14px; top:25% }
+@media(max-height:500px) {
+  .call-screen { padding-block:calc(var(--safe-top) + 8px) calc(var(--safe-bottom) + 22px) }
+  .call-screen h2 { font-size:20px; margin:0 }
+  .call-screen p { margin:2px }
+  .call-float { bottom:calc(var(--safe-bottom) + 94px) }
+}

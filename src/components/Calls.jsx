@@ -1,6 +1,7 @@
+import { dragPosition } from '../lib/camera'
 import { useAvatar } from '../hooks/useMedia'
 import { useState, useRef, useEffect } from 'react'
-import { Phone, PhoneOff, Video, VideoOff, Mic, MicOff, Volume2 } from 'lucide-react'
+import { Phone, PhoneOff, Video, VideoOff, Mic, MicOff, SwitchCamera, Volume2 } from 'lucide-react'
 import { callSession } from '../lib/calls'
 import './Calls.css'
 
@@ -24,6 +25,7 @@ export function useCalls(uid,pid,key) {
       if (!session.current) return setView({phase:'error',reason:'Для звонка нужен ключ чата. Проверьте подключение обоих участников.'})
       session.current.dial(video)
     },
+    flip:()=>session.current?.flip(),
     answer:()=>session.current?.answer(),
     end:()=>{ session.current?.leave(); setView(null) },
   }
@@ -63,7 +65,7 @@ function Feed({stream,local,audio,onPlayback}) {
   }
   return <>
     {audio ? <audio className="peer-audio" ref={ref} autoPlay onPlaying={playing}/> :
-      <video className={local?'self-view':'peer-view'} ref={ref} muted playsInline autoPlay onPlaying={playing}/>}
+      <video className="call-picture" disablePictureInPicture ref={ref} muted playsInline autoPlay onPlaying={playing}/>}
     {blocked && <button className={'allow-play '+(audio?'sound':'picture')} onClick={()=>ref.current.play().catch(()=>{})}>
       {audio?<Volume2 size={20}/>:<Video size={20}/>}{audio?'Включить звук':local?'Показать камеру':'Показать видео'}</button>}
   </>
@@ -95,6 +97,42 @@ function tone() {
   } catch { return undefined }
 }
 
+function Picture({stream,small,local,mirror,position,move,swap}) {
+  const drag=useRef(null)
+  const moved=useRef(false)
+  function down(e) {
+    if (!e.isPrimary || e.button!==0) return
+    const el=e.currentTarget
+    const box=el.getBoundingClientRect()
+    const area=el.parentElement.parentElement.getBoundingClientRect()
+    moved.current=false
+    drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,left:box.left-area.left,top:box.top-area.top,
+      width:area.width-box.width,height:area.height-box.height}
+    el.setPointerCapture(e.pointerId)
+  }
+  function slide(e) {
+    const start=drag.current
+    if (!start || start.id!==e.pointerId) return
+    if (!moved.current && Math.hypot(e.clientX-start.x,e.clientY-start.y)<6) return
+    moved.current=true
+    move(dragPosition(start,e.clientX,e.clientY))
+  }
+  return <div className={small?'call-float':'call-full'}>
+    <div className={'call-frame'+(mirror?' mirrored':'')} style={small?{
+      left:position.x*100+'%',top:position.y*100+'%',
+      transform:'translate('+(-position.x*100)+'%,'+(-position.y*100)+'%)'
+    }:undefined}>
+      <Feed stream={stream} local={local}/>
+      {small && <button className="call-drag" aria-label={local?'Развернуть своё видео':'Развернуть видео партнёра'}
+        onPointerDown={down} onPointerMove={slide}
+        onLostPointerCapture={()=>{drag.current=null}}
+        onPointerCancel={()=>{drag.current=null; moved.current=true}}
+        onContextMenu={e=>e.preventDefault()}
+        onClick={e=>{if (!moved.current || e.detail===0) swap()}}/>}
+    </div>
+  </div>
+}
+
 export function CallScreen({calls,partner}) {
   const {phase,video,connected,remote,local,reason,audio,route}=calls.view
   const [playing,setPlaying]=useState(null)
@@ -102,6 +140,11 @@ export function CallScreen({calls,partner}) {
   const [seconds,setSeconds]=useState(0)
   const [mute,setMute]=useState(false)
   const [hide,setHide]=useState(false)
+  const [bigSelf,setBigSelf]=useState(false)
+  const [position,move]=useState({x:1,y:1})
+  const selfMain=bigSelf && !hide && !!local && !!remote
+  const layout={position,move,swap:()=>{if (remote && local && !hide) setBigSelf(v=>!v)}}
+  const {side,switching,cameraError}=calls.view
   const avatar=useAvatar(partner?.avatar_url)
   const name=partner?.name || 'Партнёр'
   useEffect(()=>{
@@ -117,8 +160,8 @@ export function CallScreen({calls,partner}) {
   const duration=Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')
   return <section className="call-screen" role="dialog" aria-modal="true" aria-label="Звонок">
     {audio && <Feed stream={audio} audio onPlayback={setPlaying}/>}
-    {remote && video && <Feed stream={remote}/>}
-    {local && video && !hide && <Feed stream={local} local/>}
+    {remote && video && <Picture stream={remote} small={selfMain} {...layout}/>}
+    {local && video && !hide && <Picture stream={local} local small={!selfMain} mirror={side!=='environment'} {...layout}/>}
     <header>
       <small>{video?'Видеозвонок':'Аудиозвонок'}</small>
       <h2>{name}</h2>
@@ -128,6 +171,7 @@ export function CallScreen({calls,partner}) {
     {(!video || !remote) && <div className={'caller'+(incoming?' ringing':'')}>
       {avatar ? <img src={avatar} alt=""/> : name.slice(0,1)}
     </div>}
+    {cameraError && <div className="camera-note" role="status">{cameraError}</div>}
     <footer>
       {local && <button aria-pressed={mute} aria-label={mute?'Включить микрофон':'Выключить микрофон'} onClick={()=>{
         local.getAudioTracks().forEach(t=>{ t.enabled=mute })
@@ -139,10 +183,13 @@ export function CallScreen({calls,partner}) {
       {incoming && <button className="answer" aria-label="Ответить" onClick={calls.answer}>
         {video?<Video/>:<Phone/>}<span>Ответить</span>
       </button>}
-      {local && video && <button aria-pressed={hide} aria-label={hide?'Включить камеру':'Выключить камеру'} onClick={()=>{
+      {local && video && <button disabled={switching} aria-pressed={hide} aria-label={hide?'Включить камеру':'Выключить камеру'} onClick={()=>{
         local.getVideoTracks().forEach(t=>{ t.enabled=hide })
+        setBigSelf(false)
         setHide(!hide)
       }}>{hide?<VideoOff/>:<Video/>}</button>}
+      {local && video && !hide && <button aria-label="Переключить камеру" disabled={switching}
+        onClick={calls.flip}><SwitchCamera/></button>}
     </footer>
   </section>
 }
